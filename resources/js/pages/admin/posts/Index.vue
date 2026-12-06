@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import AppLayout from '@/layouts/AppLayout.vue';
+import { Head, Link, router } from '@inertiajs/vue3';
+import { Pencil, Plus, Star, Trash2 } from 'lucide-vue-next';
+import { ref } from 'vue';
+
+interface PostRow {
+    id: number;
+    title: string;
+    slug: string;
+    category: string;
+    is_featured: boolean;
+    status: 'draft' | 'published';
+    published_at: string | null;
+    author?: { id: number; name: string } | null;
+}
+
+const props = defineProps<{
+    posts: {
+        data: PostRow[];
+        links: Array<{ url: string | null; label: string; active: boolean }>;
+    };
+    categories: Record<string, string>;
+    featuredCount: number;
+    canDeletePublished: boolean;
+    filters: {
+        status: string;
+        category: string;
+        search: string;
+    };
+}>();
+
+const status = ref(props.filters.status);
+const category = ref(props.filters.category);
+const search = ref(props.filters.search);
+
+const applyFilters = () => {
+    router.get(
+        route('admin.posts.index'),
+        { status: status.value, category: category.value, search: search.value },
+        { preserveState: true, replace: true },
+    );
+};
+
+const deletePost = (post: PostRow) => {
+    if (confirm(`Hapus berita "${post.title}"?`)) {
+        router.delete(route('admin.posts.destroy', post.id), { preserveScroll: true });
+    }
+};
+</script>
+
+<template>
+    <Head title="Kelola Berita" />
+
+    <AppLayout :breadcrumbs="[{ title: 'Dasbor', href: '/admin' }, { title: 'Berita', href: '/admin/berita' }]">
+        <div class="mx-auto w-full max-w-6xl space-y-5 p-4 md:p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h1 class="text-2xl font-bold tracking-tight">Berita & Pengumuman</h1>
+                    <p class="text-sm text-muted-foreground">Berita unggulan aktif: {{ featuredCount }} / 3.</p>
+                </div>
+                <Link
+                    :href="route('admin.posts.create')"
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                >
+                    <Plus class="h-4 w-4" /> Tulis Berita
+                </Link>
+            </div>
+
+            <form @submit.prevent="applyFilters" class="flex flex-wrap items-center gap-2">
+                <select v-model="status" @change="applyFilters" class="rounded-md border border-input bg-background px-3 py-2 text-sm">
+                    <option value="">Semua Status</option>
+                    <option value="published">Terbit</option>
+                    <option value="draft">Draf</option>
+                </select>
+                <select v-model="category" @change="applyFilters" class="rounded-md border border-input bg-background px-3 py-2 text-sm">
+                    <option value="">Semua Kategori</option>
+                    <option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option>
+                </select>
+                <Input v-model="search" placeholder="Cari judul berita..." class="w-56" />
+                <Button type="submit" variant="outline" size="sm">Cari</Button>
+            </form>
+
+            <div class="overflow-x-auto rounded-xl border bg-card shadow-sm">
+                <table class="w-full text-left text-sm">
+                    <thead class="border-b bg-muted/40 text-xs uppercase text-muted-foreground">
+                        <tr>
+                            <th class="px-4 py-3">Judul</th>
+                            <th class="px-4 py-3">Kategori</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Penulis</th>
+                            <th class="px-4 py-3 text-right">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                        <tr v-for="post in posts.data" :key="post.id">
+                            <td class="px-4 py-3">
+                                <div class="flex items-center gap-1.5">
+                                    <Star v-if="post.is_featured" class="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                                    <span class="font-medium">{{ post.title }}</span>
+                                </div>
+                                <p class="text-xs text-muted-foreground">/berita/{{ post.slug }}</p>
+                            </td>
+                            <td class="px-4 py-3 text-xs">{{ categories[post.category] || post.category }}</td>
+                            <td class="px-4 py-3">
+                                <span
+                                    class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium"
+                                    :class="
+                                        post.status === 'published'
+                                            ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200'
+                                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
+                                    "
+                                >
+                                    {{ post.status === 'published' ? 'Terbit' : 'Draf' }}
+                                </span>
+                            </td>
+                            <td class="px-4 py-3 text-xs">{{ post.author?.name || '-' }}</td>
+                            <td class="px-4 py-3 text-right">
+                                <div class="inline-flex items-center gap-1">
+                                    <Link :href="route('admin.posts.edit', post.id)" class="rounded p-1.5 hover:bg-accent" title="Edit">
+                                        <Pencil class="h-4 w-4" />
+                                    </Link>
+                                    <Button
+                                        v-if="canDeletePublished || post.status === 'draft'"
+                                        variant="ghost"
+                                        size="sm"
+                                        class="text-destructive"
+                                        @click="deletePost(post)"
+                                        title="Hapus"
+                                    >
+                                        <Trash2 class="h-4 w-4" />
+                                    </Button>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr v-if="posts.data.length === 0">
+                            <td colspan="5" class="px-4 py-8 text-center text-muted-foreground">Belum ada berita.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="flex flex-wrap gap-1">
+                <template v-for="(link, idx) in posts.links" :key="idx">
+                    <Link
+                        v-if="link.url"
+                        :href="link.url"
+                        class="rounded border px-3 py-1 text-xs"
+                        :class="link.active ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'"
+                    >
+                        <span v-html="link.label" />
+                    </Link>
+                </template>
+            </div>
+        </div>
+    </AppLayout>
+</template>

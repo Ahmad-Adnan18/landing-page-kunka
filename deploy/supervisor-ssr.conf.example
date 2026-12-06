@@ -1,0 +1,22 @@
+[program:kunkarima-ssr]
+process_name=%(program_name)s
+command=php /var/www/lp-kunka/artisan inertia:start-ssr
+directory=/var/www/lp-kunka
+autostart=true
+autorestart=true
+user=www-data
+redirect_stderr=true
+stdout_logfile=/var/www/lp-kunka/storage/logs/ssr.log
+stopwaitsecs=10
+
+[program:kunkarima-worker]
+process_name=%(program_name)s_%(process_num)02d
+command=php /var/www/lp-kunka/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+directory=/var/www/lp-kunka
+autostart=true
+autorestart=true
+numprocs=1
+user=www-data
+redirect_stderr=true
+stdout_logfile=/var/www/lp-kunka/storage/logs/worker.log
+stopwaitsecs=3600

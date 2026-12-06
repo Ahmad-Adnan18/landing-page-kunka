@@ -1,0 +1,51 @@
+<script setup lang="ts">
+import AppContent from '@/components/AppContent.vue';
+import AppShell from '@/components/AppShell.vue';
+import AppSidebar from '@/components/AppSidebar.vue';
+import AppSidebarHeader from '@/components/AppSidebarHeader.vue';
+import { useAppearance } from '@/composables/useAppearance';
+import type { BreadcrumbItemType } from '@/types';
+import { usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
+
+interface Props {
+    breadcrumbs?: BreadcrumbItemType[];
+}
+
+withDefaults(defineProps<Props>(), {
+    breadcrumbs: () => [],
+});
+
+useAppearance();
+
+const page = usePage();
+const flash = computed(() => (page.props.flash as { success?: string; error?: string; warning?: string } | undefined) ?? {});
+</script>
+
+<template>
+    <AppShell variant="sidebar">
+        <AppSidebar />
+        <AppContent variant="sidebar">
+            <AppSidebarHeader :breadcrumbs="breadcrumbs" />
+            <div
+                v-if="flash.success"
+                class="mx-4 mt-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950/60 dark:text-green-200 md:mx-6"
+            >
+                {{ flash.success }}
+            </div>
+            <div
+                v-if="flash.error"
+                class="mx-4 mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/60 dark:text-red-200 md:mx-6"
+            >
+                {{ flash.error }}
+            </div>
+            <div
+                v-if="flash.warning"
+                class="mx-4 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200 md:mx-6"
+            >
+                {{ flash.warning }}
+            </div>
+            <slot />
+        </AppContent>
+    </AppShell>
+</template>

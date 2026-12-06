@@ -1,0 +1,161 @@
+name: deploy-hostinger
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-kunkarima-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, gd, zip, intl, mbstring, xml
+          tools: composer:v2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Install Node dependencies & build Vite
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prepare SQLite & environment for tests
+        run: |
+          cp .env.example .env
+          touch database/database.sqlite
+          php artisan key:generate
+
+      - name: Run PHPUnit test suite
+        run: ./vendor/bin/phpunit
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, gd, zip, intl, mbstring, xml
+          tools: composer:v2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install production Composer dependencies
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Build frontend production assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify Hostinger SSH secrets
+        run: |
+          for v in HOSTINGER_SSH_HOST HOSTINGER_SSH_PORT HOSTINGER_SSH_USER HOSTINGER_SSH_KEY; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Secret GitHub $v belum diisi di Settings > Secrets and variables > Actions."
+              exit 1
+            fi
+          done
+        env:
+          HOSTINGER_SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
+          HOSTINGER_SSH_PORT: ${{ secrets.HOSTINGER_SSH_PORT }}
+          HOSTINGER_SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
+          HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.HOSTINGER_SSH_KEY }}
+
+      - name: Register Hostinger known_hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p "${{ secrets.HOSTINGER_SSH_PORT }}" "${{ secrets.HOSTINGER_SSH_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync application to Hostinger lp-kunka
+        run: |
+          rsync -az --delete \
+            -e "ssh -p ${{ secrets.HOSTINGER_SSH_PORT }}" \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.env' \
+            --exclude='/node_modules/' \
+            --exclude='/tests/' \
+            --exclude='/deploy/' \
+            --exclude='/storage/' \
+            --exclude='/public/storage' \
+            --exclude='/public/hot' \
+            --exclude='/bootstrap/ssr/' \
+            --exclude='/bootstrap/cache/*.php' \
+            --exclude='database/database.sqlite' \
+            ./ "${{ secrets.HOSTINGER_SSH_USER }}@${{ secrets.HOSTINGER_SSH_HOST }}:/home/${{ secrets.HOSTINGER_SSH_USER }}/domains/kunkarima.sch.id/lp-kunka/"
+
+      - name: Run post-deploy tasks on Hostinger
+        run: |
+          ssh -p "${{ secrets.HOSTINGER_SSH_PORT }}" "${{ secrets.HOSTINGER_SSH_USER }}@${{ secrets.HOSTINGER_SSH_HOST }}" '
+            set -euo pipefail
+            DOMAIN_ROOT="/home/'"${{ secrets.HOSTINGER_SSH_USER }}"'/domains/kunkarima.sch.id"
+            APP_DIR="$DOMAIN_ROOT/lp-kunka"
+            PUBLIC_HTML="$DOMAIN_ROOT/public_html"
+
+            mkdir -p \
+              "$APP_DIR/storage/app/public" \
+              "$APP_DIR/storage/framework/cache/data" \
+              "$APP_DIR/storage/framework/sessions" \
+              "$APP_DIR/storage/framework/views" \
+              "$APP_DIR/storage/logs" \
+              "$APP_DIR/bootstrap/cache"
+
+            if [ -f "$PUBLIC_HTML/wp-config.php" ]; then
+              echo "::warning::WordPress lama masih ada di public_html/wp-config.php. Kode Laravel sudah disinkronkan ke $APP_DIR; jalankan skrip arsip sekali di server sebelum mengganti public_html."
+              exit 0
+            fi
+
+            if [ ! -f "$APP_DIR/.env" ]; then
+              echo "::warning::File $APP_DIR/.env belum dibuat. Buat .env produksi (lihat deploy/.env.hpanel.example) lalu jalankan php artisan migrate --force."
+              exit 0
+            fi
+
+            ln -sfn ../storage/app/public "$APP_DIR/public/storage"
+            ln -sfn ../lp-kunka/public/build "$PUBLIC_HTML/build"
+            ln -sfn ../lp-kunka/public/images "$PUBLIC_HTML/images"
+            ln -sfn ../lp-kunka/storage/app/public "$PUBLIC_HTML/storage"
+            ln -sfn ../lp-kunka/public/favicon.ico "$PUBLIC_HTML/favicon.ico"
+            ln -sfn ../lp-kunka/public/robots.txt "$PUBLIC_HTML/robots.txt"
+
+            PHP_BIN="/opt/alt/php84/usr/bin/php"
+            if [ ! -x "$PHP_BIN" ]; then
+              PHP_BIN="$(command -v php)"
+            fi
+
+            cd "$APP_DIR"
+            "$PHP_BIN" artisan migrate --force
+            "$PHP_BIN" artisan optimize
+          '

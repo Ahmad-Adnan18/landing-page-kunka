@@ -1,0 +1,182 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body,
+html {
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-serif: 'Newsreader', ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
+}
+
+@layer base {
+    :root {
+        --background: 40 33% 97%;
+        --foreground: 20 8% 9%;
+        --card: 0 0% 100%;
+        --card-foreground: 20 8% 9%;
+        --popover: 0 0% 100%;
+        --popover-foreground: 20 8% 9%;
+        --primary: 358 67% 36%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 38 25% 93%;
+        --secondary-foreground: 20 8% 15%;
+        --muted: 38 22% 94%;
+        --muted-foreground: 28 8% 34%;
+        --accent: 358 45% 95%;
+        --accent-foreground: 358 67% 32%;
+        --brand-gold: 49 97% 52%;
+        --brand-gold-foreground: 20 8% 9%;
+        --destructive: 0 74% 46%;
+        --destructive-foreground: 0 0% 100%;
+        --border: 36 18% 88%;
+        --input: 36 16% 85%;
+        --ring: 358 67% 36%;
+        --chart-1: 358 67% 36%;
+        --chart-2: 49 97% 52%;
+        --chart-3: 15 65% 48%;
+        --chart-4: 38 92% 50%;
+        --chart-5: 358 45% 58%;
+        --radius: 0.75rem;
+        --sidebar-background: 38 28% 94%;
+        --sidebar-foreground: 20 8% 18%;
+        --sidebar-primary: 358 67% 36%;
+        --sidebar-primary-foreground: 0 0% 100%;
+        --sidebar-accent: 358 45% 92%;
+        --sidebar-accent-foreground: 358 67% 32%;
+        --sidebar-border: 36 18% 87%;
+        --sidebar-ring: 358 67% 36%;
+    }
+
+    .dark {
+        --background: 20 14% 7%;
+        --foreground: 36 25% 96%;
+        --card: 20 14% 10%;
+        --card-foreground: 36 25% 96%;
+        --popover: 20 14% 10%;
+        --popover-foreground: 36 25% 96%;
+        --primary: 358 67% 42%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 20 12% 16%;
+        --secondary-foreground: 36 25% 96%;
+        --muted: 20 12% 15%;
+        --muted-foreground: 30 12% 72%;
+        --accent: 358 35% 19%;
+        --accent-foreground: 36 25% 96%;
+        --brand-gold: 49 97% 52%;
+        --brand-gold-foreground: 20 14% 12%;
+        --destructive: 0 72% 51%;
+        --destructive-foreground: 0 0% 98%;
+        --border: 20 12% 20%;
+        --input: 20 12% 22%;
+        --ring: 49 97% 52%;
+        --chart-1: 358 67% 52%;
+        --chart-2: 49 97% 52%;
+        --chart-3: 15 70% 55%;
+        --chart-4: 38 90% 58%;
+        --chart-5: 358 45% 65%;
+        --sidebar-background: 20 14% 8%;
+        --sidebar-foreground: 36 25% 95%;
+        --sidebar-primary: 358 67% 42%;
+        --sidebar-primary-foreground: 0 0% 100%;
+        --sidebar-accent: 358 30% 17%;
+        --sidebar-accent-foreground: 36 25% 96%;
+        --sidebar-border: 20 12% 18%;
+        --sidebar-ring: 49 97% 52%;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border;
+    }
+
+    html {
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-background text-foreground;
+    }
+
+    a[href],
+    button,
+    summary,
+    select,
+    label[for],
+    label:has(> input[type='checkbox'], > input[type='radio']),
+    [role='button'],
+    [role='link'],
+    [role='tab'],
+    [role='menuitem'],
+    [role='option'],
+    [role='switch'],
+    input[type='checkbox'],
+    input[type='radio'],
+    input[type='file'],
+    input[type='submit'],
+    input[type='button'],
+    input[type='reset'] {
+        cursor: pointer;
+    }
+
+    :disabled,
+    [aria-disabled='true'] {
+        cursor: not-allowed;
+    }
+
+    :focus-visible {
+        outline: 2px solid #9B1F23;
+        outline-offset: 2px;
+    }
+
+    .dark :focus-visible {
+        outline: 2px solid #FBCF0D;
+        outline-offset: 2px;
+    }
+}
+
+.skip-link {
+    position: absolute;
+    top: -48px;
+    left: 16px;
+    z-index: 100;
+    background: #181615;
+    color: #ffffff;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition: top 0.15s ease;
+}
+
+.skip-link:focus {
+    top: 12px;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+    z-index: 1;
+}
+
+::view-transition-new(root) {
+    z-index: 9999;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
