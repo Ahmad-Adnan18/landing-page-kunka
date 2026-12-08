@@ -28,6 +28,15 @@
         <meta name="twitter:image" content="{{ $seoImage }}">
 
         <link rel="icon" type="image/png" href="/images/logo-kun-karima.png">
+        @if (request()->is('admin', 'admin/*'))
+            <link rel="manifest" href="/admin/manifest.webmanifest">
+            <link rel="apple-touch-icon" sizes="180x180" href="/pwa/apple-touch-icon.png">
+            <meta name="theme-color" content="#9B1F23">
+            <meta name="mobile-web-app-capable" content="yes">
+            <meta name="apple-mobile-web-app-capable" content="yes">
+            <meta name="apple-mobile-web-app-status-bar-style" content="default">
+            <meta name="apple-mobile-web-app-title" content="Admin Kun Karima">
+        @endif
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=plus-jakarta-sans:400,500,600,700,800|newsreader:400,500,600,400i|amiri:400,700&display=swap" rel="stylesheet" />
 

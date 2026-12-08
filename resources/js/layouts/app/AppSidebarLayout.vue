@@ -3,10 +3,11 @@ import AppContent from '@/components/AppContent.vue';
 import AppShell from '@/components/AppShell.vue';
 import AppSidebar from '@/components/AppSidebar.vue';
 import AppSidebarHeader from '@/components/AppSidebarHeader.vue';
+import { initAdminPwa } from '@/composables/useAdminPwa';
 import { useAppearance } from '@/composables/useAppearance';
 import type { BreadcrumbItemType } from '@/types';
 import { usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 
 interface Props {
     breadcrumbs?: BreadcrumbItemType[];
@@ -17,6 +18,10 @@ withDefaults(defineProps<Props>(), {
 });
 
 useAppearance();
+
+onMounted(() => {
+    initAdminPwa();
+});
 
 const page = usePage();
 const flash = computed(() => (page.props.flash as { success?: string; error?: string; warning?: string } | undefined) ?? {});

@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\PageController;
 use App\Http\Controllers\Admin\PostController;
 use App\Http\Controllers\Admin\ProgramController;
 use App\Http\Controllers\Admin\PsbController;
+use App\Http\Controllers\Admin\PwaController;
 use App\Http\Controllers\Admin\SettingController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VideoController;
@@ -31,6 +32,10 @@ Route::get('/sitemap.xml', SitemapController::class)->name('sitemap');
 Route::post('analytics/track', [AnalyticsController::class, 'track'])
     ->middleware('throttle:60,1')
     ->name('analytics.track');
+
+Route::get('/admin/manifest.webmanifest', [PwaController::class, 'manifest'])->name('admin.pwa.manifest');
+Route::get('/admin/sw.js', [PwaController::class, 'serviceWorker'])->name('admin.pwa.sw');
+Route::get('/admin/offline', [PwaController::class, 'offline'])->name('admin.pwa.offline');
 
 Route::redirect('dashboard', '/admin')->middleware(['auth', 'active'])->name('dashboard');
 
