@@ -22,6 +22,10 @@ class McpServerTest extends TestCase
     {
         parent::setUp();
         AdminPermissions::ensureExist();
+
+        if (! file_exists(storage_path('oauth-private.key')) || ! file_exists(storage_path('oauth-public.key'))) {
+            $this->artisan('passport:keys', ['--no-interaction' => true]);
+        }
     }
 
     public function test_unauthenticated_mcp_request_returns_401_with_oauth_metadata_header(): void

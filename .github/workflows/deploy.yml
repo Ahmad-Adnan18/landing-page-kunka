@@ -147,6 +147,7 @@ jobs:
             ln -sfn ../storage/app/public "$APP_DIR/public/storage"
             ln -sfn ../lp-kunka/public/build "$PUBLIC_HTML/build"
             ln -sfn ../lp-kunka/public/images "$PUBLIC_HTML/images"
+            ln -sfn ../lp-kunka/public/pwa "$PUBLIC_HTML/pwa"
             ln -sfn ../lp-kunka/storage/app/public "$PUBLIC_HTML/storage"
             ln -sfn ../lp-kunka/public/favicon.ico "$PUBLIC_HTML/favicon.ico"
             ln -sfn ../lp-kunka/public/robots.txt "$PUBLIC_HTML/robots.txt"
