@@ -39,7 +39,7 @@ class SettingController extends Controller
         'ga4_measurement_id',
     ];
 
-    public function edit(): Response
+    public function edit(Request $request): Response
     {
         $all = Setting::allKeyed();
 
@@ -53,6 +53,11 @@ class SettingController extends Controller
             'settings' => $settings,
             'aiSetting' => AiSetting::current()->toSafeClientArray(),
             'aiPresets' => AiSetting::presets(),
+            'mcpSetting' => [
+                'enabled' => ($all['mcp_enabled'] ?? '1') === '1',
+                'endpoint' => rtrim($request->getSchemeAndHttpHost(), '/').'/mcp/kunka',
+                'tokens' => McpGuideController::activeTokensFor(),
+            ],
         ]);
     }
 

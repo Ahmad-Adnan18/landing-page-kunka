@@ -122,7 +122,7 @@ const deleteUser = (user: UserItem) => {
                                     <p class="font-medium capitalize">{{ user.role }}</p>
                                     <p v-if="user.role === 'superadmin'" class="text-xs text-muted-foreground">Akses penuh semua menu</p>
                                     <p v-else-if="user.permissions.length === allPermissionKeys.length" class="text-xs text-muted-foreground">
-                                        Semua menu konten ({{ user.permissions.length }})
+                                        Semua akses menu ({{ user.permissions.length }})
                                     </p>
                                     <div v-else class="mt-1 flex flex-wrap gap-1">
                                         <span

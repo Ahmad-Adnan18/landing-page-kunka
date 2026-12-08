@@ -43,6 +43,7 @@ jobs:
           cp .env.example .env
           touch database/database.sqlite
           php artisan key:generate
+          php artisan passport:keys --no-interaction
 
       - name: Run PHPUnit test suite
         run: ./vendor/bin/phpunit
@@ -156,6 +157,10 @@ jobs:
             fi
 
             cd "$APP_DIR"
+            if [ ! -f "$APP_DIR/storage/oauth-private.key" ] || [ ! -f "$APP_DIR/storage/oauth-public.key" ]; then
+              "$PHP_BIN" artisan passport:keys --no-interaction
+              chmod 600 "$APP_DIR/storage/oauth-private.key" "$APP_DIR/storage/oauth-public.key" || true
+            fi
             "$PHP_BIN" artisan migrate --force
             "$PHP_BIN" artisan optimize
           '

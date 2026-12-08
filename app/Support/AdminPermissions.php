@@ -21,6 +21,8 @@ class AdminPermissions
 
     public const MANAGE_VIDEOS = 'manage_videos';
 
+    public const USE_AI_ASSISTANT = 'use_ai_assistant';
+
     /**
      * Map of permission key => Indonesian menu label.
      *
@@ -35,6 +37,7 @@ class AdminPermissions
             self::MANAGE_DONATIONS => 'Donasi',
             self::MANAGE_POSTS => 'Berita & Pengumuman',
             self::MANAGE_VIDEOS => 'Video Kegiatan',
+            self::USE_AI_ASSISTANT => 'Asisten Konten AI',
         ];
     }
 

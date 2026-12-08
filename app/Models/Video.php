@@ -60,7 +60,7 @@ class Video extends Model
      */
     public function youtubeId(): ?string
     {
-        $pattern = '/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/';
+        $pattern = '/(?:(?:www\.|m\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i';
 
         if (preg_match($pattern, $this->youtube_url, $matches) === 1) {
             return $matches[1];

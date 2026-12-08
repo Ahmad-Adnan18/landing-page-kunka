@@ -117,6 +117,28 @@ class AdminSuperadminModulesTest extends TestCase
         $this->get('/admin/program')->assertStatus(403);
         $this->get('/admin/donasi')->assertStatus(403);
         $this->get('/admin/video')->assertStatus(403);
+        $this->get('/admin/asisten')->assertStatus(403);
+
+        $this->actingAs($this->superadmin);
+        $this->get('/admin/pengguna')
+            ->assertStatus(200)
+            ->assertSee(AdminPermissions::USE_AI_ASSISTANT);
+
+        $this->post('/admin/pengguna', [
+            'name' => 'Editor Khusus AI',
+            'email' => 'aionly@kunkarima.id',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'role' => 'editor',
+            'permissions' => [AdminPermissions::USE_AI_ASSISTANT],
+            'is_active' => true,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $aiOnlyEditor = User::where('email', 'aionly@kunkarima.id')->firstOrFail();
+        $this->assertTrue($aiOnlyEditor->hasPermissionTo(AdminPermissions::USE_AI_ASSISTANT));
+        $this->actingAs($aiOnlyEditor);
+        $this->get('/admin/asisten')->assertStatus(200);
+        $this->get('/admin/berita')->assertStatus(403);
 
         $this->actingAs($this->superadmin);
         $this->get('/admin/halaman')->assertStatus(200);

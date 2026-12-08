@@ -5,6 +5,7 @@ namespace App\Services\Ai;
 use App\Models\AiSetting;
 use App\Models\User;
 use App\Services\PublicSiteService;
+use App\Support\AdminPermissions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -41,12 +42,13 @@ class AssistantOrchestrator
             throw new RuntimeException('Konfigurasi provider AI atau API Key belum lengkap. Hubungi Superadmin.');
         }
 
-        $toolDeclarations = $this->tools->declarationsFor($user);
-        if (count($toolDeclarations) === 0) {
-            throw new RuntimeException('Akun Anda belum memiliki hak akses modul konten apa pun untuk menggunakan Asisten.');
+        if (! $user->hasRole('superadmin') && ! $user->can(AdminPermissions::USE_AI_ASSISTANT)) {
+            throw new RuntimeException('Akun Anda belum memiliki hak akses menu Asisten Konten AI.');
         }
 
-        $messages = $this->buildMessages($user, $message, $history, $attachedMediaUrl);
+        $toolDeclarations = $this->tools->declarationsFor($user);
+
+        $messages = $this->buildMessages($user, $message, $history, $attachedMediaUrl, count($toolDeclarations) > 0);
         $proposals = [];
         $finalReply = '';
 
@@ -83,13 +85,7 @@ class AssistantOrchestrator
                 $outcome = $this->tools->handleToolCall($user, $call['name'], $call['arguments']);
 
                 if ($outcome['kind'] === 'proposal' && isset($outcome['proposal'])) {
-                    $proposal = $outcome['proposal'];
-                    Cache::put(
-                        $this->proposalCacheKey($user->id, (string) $proposal['id']),
-                        $proposal,
-                        now()->addMinutes(15),
-                    );
-                    $proposals[] = $this->toClientProposal($proposal);
+                    $proposals[] = $this->stageProposal($user, $outcome['proposal']);
                 }
 
                 $toolMessages[] = [
@@ -121,11 +117,28 @@ class AssistantOrchestrator
     }
 
     /**
+     * Cache a validated proposal for 15 minutes per user and return its client-safe preview card.
+     *
+     * @param  array<string, mixed>  $proposal
+     * @return array<string, mixed>
+     */
+    public function stageProposal(User $user, array $proposal): array
+    {
+        Cache::put(
+            $this->proposalCacheKey($user->id, (string) $proposal['id']),
+            $proposal,
+            now()->addMinutes(15),
+        );
+
+        return $this->toClientProposal($proposal);
+    }
+
+    /**
      * Atomically apply a previously proposed change after explicit user confirmation.
      *
      * @return array{message: string, redirect_url: string}
      */
-    public function applyProposal(User $user, string $proposalId): array
+    public function applyProposal(User $user, string $proposalId, string $logName = 'asisten_ai'): array
     {
         $proposal = Cache::pull($this->proposalCacheKey($user->id, $proposalId));
 
@@ -134,17 +147,18 @@ class AssistantOrchestrator
         }
 
         try {
-            return DB::transaction(function () use ($user, $proposal) {
+            return DB::transaction(function () use ($user, $proposal, $logName) {
                 $result = $this->tools->commitProposal($user, $proposal);
+                $sourceLabel = $logName === 'mcp_ai' ? 'MCP Client' : 'Asisten Konten AI';
 
-                activity('asisten_ai')
+                activity($logName)
                     ->causedBy($user)
                     ->withProperties([
                         'tool' => $proposal['tool'] ?? null,
                         'module' => $proposal['module'] ?? null,
                         'summary' => $proposal['summary'] ?? null,
                     ])
-                    ->log('Menerapkan perubahan via Asisten Konten AI: '.($proposal['action_label'] ?? 'Konten'));
+                    ->log("Menerapkan perubahan via {$sourceLabel}: ".($proposal['action_label'] ?? 'Konten'));
 
                 return $result;
             });
@@ -152,6 +166,7 @@ class AssistantOrchestrator
             Log::error('AI assistant proposal commit failed', [
                 'user_id' => $user->id,
                 'proposal_id' => $proposalId,
+                'source' => $logName,
                 'error' => $exception->getMessage(),
             ]);
 
@@ -168,21 +183,31 @@ class AssistantOrchestrator
      * @param  list<array{role: string, content: string}>  $history
      * @return list<array<string, mixed>>
      */
-    private function buildMessages(User $user, string $message, array $history, ?string $attachedMediaUrl): array
+    private function buildMessages(User $user, string $message, array $history, ?string $attachedMediaUrl, bool $hasContentTools = true): array
     {
         $site = $this->publicSite->siteInfo();
         $roleLabel = $user->hasRole('superadmin') ? 'Superadmin' : 'Editor';
 
+        $rules = $hasContentTools
+            ? [
+                'Aturan ketat:',
+                '1. Selalu baca data terbaru memakai tool baca (get_hero_and_portal, list_posts, list_videos, list_programs_and_schedules, list_psb_and_faqs, list_media) sebelum mengusulkan edit agar ID dan isi saat ini akurat.',
+                '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar sampul berita, pakai HANYA URL dari list_media atau URL [Lampiran gambar ...] dari pengguna.',
+                '3. WAJIB memanggil tool propose_* (propose_create_post_draft, propose_update_post_draft, propose_upsert_video, propose_upsert_program, propose_upsert_schedule, propose_upsert_faq, propose_update_hero_text, propose_update_portal_slides, propose_update_profile_text) setiap kali admin meminta membuat atau mengubah konten agar muncul KARTU PRATINJAU di UI. Jangan hanya menulis teks contoh di chat tanpa memanggil tool propose_*.',
+                '4. Semua tool propose_* hanya membuat USULAN PRATINJAU (belum tersimpan). Jelaskan ringkas apa yang disiapkan lalu arahkan pengguna meninjau kartu pratinjau dan menekan tombol Terapkan Perubahan.',
+                '5. Untuk berita baru, selalu berstatus Draf (draft) supaya admin meninjau dulu sebelum menekan Terbitkan di menu Berita.',
+                '6. Jika admin meminta aksi yang sengaja dibatasi demi keamanan (hapus data, terbitkan berita langsung, ubah nomor WhatsApp/tujuan donasi, ubah biaya/syarat PSB, ubah foto carousel/pengasuh, atau kelola pengguna/role), sampaikan dengan jujur batasannya dan arahkan ke menu panel admin terkait.',
+            ]
+            : [
+                'Mode saat ini: Konsultasi & Penyusunan Draf Teks.',
+                'Pengguna ini hanya diberi izin menu Asisten Konten AI (tanpa izin mengubah langsung modul konten website), sehingga tidak ada tool baca/tulis modul CMS yang aktif.',
+                'Bantu pengguna menyusun draf berita, pengumuman, redaksi jadwal, pertanyaan FAQ, ide konten, atau menjawab pertanyaan umum dengan rapi dan siap disalin, tanpa berpura-pura menyimpan atau mengubah data di website.',
+            ];
+
         $systemPrompt = implode("\n", [
             "Anda adalah Asisten Konten resmi panel admin {$site['name']}.",
             "Pengguna saat ini: {$user->name} (Peran: {$roleLabel}). Berkomunikasilah dengan bahasa Indonesia yang sopan, ringkas, dan mudah dipahami pengurus pondok non-teknis.",
-            'Aturan ketat:',
-            '1. Selalu baca data terbaru memakai tool baca (get_hero_and_portal, list_posts, list_videos, list_programs_and_schedules, list_psb_and_faqs, list_media) sebelum mengusulkan edit agar ID dan isi saat ini akurat.',
-            '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar sampul berita, pakai HANYA URL dari list_media atau URL [Lampiran gambar ...] dari pengguna.',
-            '3. WAJIB memanggil tool propose_* (propose_create_post_draft, propose_update_post_draft, propose_upsert_video, propose_upsert_program, propose_upsert_schedule, propose_upsert_faq, propose_update_hero_text, propose_update_portal_slides, propose_update_profile_text) setiap kali admin meminta membuat atau mengubah konten agar muncul KARTU PRATINJAU di UI. Jangan hanya menulis teks contoh di chat tanpa memanggil tool propose_*.',
-            '4. Semua tool propose_* hanya membuat USULAN PRATINJAU (belum tersimpan). Jelaskan ringkas apa yang disiapkan lalu arahkan pengguna meninjau kartu pratinjau dan menekan tombol Terapkan Perubahan.',
-            '5. Untuk berita baru, selalu berstatus Draf (draft) supaya admin meninjau dulu sebelum menekan Terbitkan di menu Berita.',
-            '6. Jika admin meminta aksi yang sengaja dibatasi demi keamanan (hapus data, terbitkan berita langsung, ubah nomor WhatsApp/tujuan donasi, ubah biaya/syarat PSB, ubah foto carousel/pengasuh, atau kelola pengguna/role), sampaikan dengan jujur batasannya dan arahkan ke menu panel admin terkait.',
+            ...$rules,
         ]);
 
         $messages = [

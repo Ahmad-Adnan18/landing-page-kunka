@@ -5,8 +5,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { adminFetchJson } from '@/lib/adminFetch';
-import { Head, Link, useForm } from '@inertiajs/vue3';
-import { CheckCircle2, Eye, EyeOff, LoaderCircle, Sparkles, XCircle } from 'lucide-vue-next';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Check, CheckCircle2, Copy, Eye, EyeOff, ExternalLink, LoaderCircle, Plug, Sparkles, Trash2, XCircle } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
 interface AiPreset {
@@ -15,6 +15,15 @@ interface AiPreset {
     default_model: string;
     suggested_models: string[];
     help: string;
+}
+
+interface McpTokenItem {
+    id: string;
+    client_name: string;
+    user_name: string;
+    user_email: string;
+    created_at: string;
+    expires_at: string;
 }
 
 const props = defineProps<{
@@ -44,6 +53,11 @@ const props = defineProps<{
         api_key_masked: string | null;
     };
     aiPresets: Record<string, AiPreset>;
+    mcpSetting: {
+        enabled: boolean;
+        endpoint: string;
+        tokens: McpTokenItem[];
+    };
 }>();
 
 const form = useForm({
@@ -136,6 +150,31 @@ const testAiConnection = async () => {
         };
     } finally {
         testingAi.value = false;
+    }
+};
+
+const mcpForm = useForm({
+    mcp_enabled: props.mcpSetting.enabled,
+});
+const copiedMcpEndpoint = ref(false);
+
+const saveMcpSettings = () => {
+    mcpForm.post(route('admin.settings.mcp.update', undefined, false), {
+        preserveScroll: true,
+    });
+};
+
+const copyMcpEndpoint = async () => {
+    await navigator.clipboard.writeText(props.mcpSetting.endpoint);
+    copiedMcpEndpoint.value = true;
+    setTimeout(() => {
+        copiedMcpEndpoint.value = false;
+    }, 2000);
+};
+
+const revokeMcpToken = (token: McpTokenItem) => {
+    if (confirm(`Cabut akses MCP untuk "${token.client_name}" (${token.user_email})?`)) {
+        router.post(route('admin.mcp.tokens.revoke', token.id, false), {}, { preserveScroll: true });
     }
 };
 </script>
@@ -414,6 +453,89 @@ const testAiConnection = async () => {
                             {{ aiForm.processing ? 'Menyimpan...' : 'Simpan Pengaturan AI' }}
                         </Button>
                     </div>
+                </div>
+            </form>
+
+            <!-- Bagian Remote MCP Server -->
+            <form id="mcp" @submit.prevent="saveMcpSettings" class="space-y-5 rounded-xl border bg-card p-5 shadow-sm">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <Plug class="h-4 w-4 text-primary" />
+                            <h2 class="text-base font-semibold">Koneksi Remote MCP (Claude & ChatGPT Web / HP)</h2>
+                        </div>
+                        <p class="text-xs text-muted-foreground">
+                            Pengurus dapat menyambungkan aplikasi Claude atau ChatGPT mereka sendiri melalui OAuth 2.1 (alur propose lalu confirm).
+                        </p>
+                    </div>
+                    <Link
+                        href="/admin/panduan-mcp"
+                        class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                    >
+                        <span>Buka Panduan &amp; Docs MCP</span>
+                        <ExternalLink class="h-3.5 w-3.5" />
+                    </Link>
+                </div>
+
+                <label class="flex cursor-pointer items-center gap-3 rounded-lg border bg-background p-3">
+                    <input v-model="mcpForm.mcp_enabled" type="checkbox" class="h-4 w-4" />
+                    <span class="text-sm font-medium">Aktifkan Remote MCP Server (`/mcp/kunka`)</span>
+                </label>
+
+                <div class="space-y-1.5">
+                    <Label>URL Endpoint MCP Server</Label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <code class="flex-1 rounded-lg border bg-muted/40 px-3 py-2 font-mono text-xs break-all">
+                            {{ mcpSetting.endpoint }}
+                        </code>
+                        <Button type="button" variant="outline" size="sm" @click="copyMcpEndpoint" class="gap-1.5">
+                            <Check v-if="copiedMcpEndpoint" class="h-3.5 w-3.5 text-emerald-600" />
+                            <Copy v-else class="h-3.5 w-3.5" />
+                            <span>{{ copiedMcpEndpoint ? 'Tersalin' : 'Salin URL' }}</span>
+                        </Button>
+                    </div>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Koneksi OAuth MCP Aktif ({{ mcpSetting.tokens.length }})
+                    </p>
+                    <div v-if="mcpSetting.tokens.length === 0" class="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                        Belum ada aplikasi Claude/ChatGPT yang terhubung.
+                    </div>
+                    <div v-else class="space-y-2">
+                        <div
+                            v-for="token in mcpSetting.tokens"
+                            :key="token.id"
+                            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background p-3 text-xs"
+                        >
+                            <div>
+                                <p class="font-semibold">{{ token.client_name }}</p>
+                                <p class="text-muted-foreground">
+                                    Akun: {{ token.user_name }} ({{ token.user_email }}) | Aktif sejak {{ token.created_at }}
+                                </p>
+                            </div>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                class="gap-1 text-destructive hover:bg-destructive/10"
+                                @click="revokeMcpToken(token)"
+                            >
+                                <Trash2 class="h-3.5 w-3.5" />
+                                <span>Cabut Akses</span>
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-1">
+                    <span v-if="mcpForm.recentlySuccessful" class="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        Pengaturan MCP tersimpan.
+                    </span>
+                    <Button type="submit" :disabled="mcpForm.processing">
+                        {{ mcpForm.processing ? 'Menyimpan...' : 'Simpan Pengaturan MCP' }}
+                    </Button>
                 </div>
             </form>
         </div>

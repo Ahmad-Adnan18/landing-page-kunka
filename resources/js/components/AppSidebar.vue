@@ -5,7 +5,7 @@ import NavUser from '@/components/NavUser.vue';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { type NavItem } from '@/types';
 import { Link, usePage } from '@inertiajs/vue3';
-import { BookOpen, FileText, Globe, GraduationCap, HeartHandshake, History, LayoutGrid, Newspaper, Settings, Sparkles, Users, Video } from 'lucide-vue-next';
+import { BookOpen, FileText, Globe, GraduationCap, HeartHandshake, History, LayoutGrid, Newspaper, Plug, Settings, Sparkles, Users, Video } from 'lucide-vue-next';
 import { computed } from 'vue';
 import AppLogo from './AppLogo.vue';
 
@@ -64,11 +64,24 @@ const visibleContentNavItems = computed<NavItem[]>(() => {
         (item) => !item.permission || isSuperadmin.value || userPermissions.value.includes(item.permission),
     );
 
-    if (isSuperadmin.value || (aiAssistantEnabled.value && userPermissions.value.length > 0)) {
+    if (isSuperadmin.value || (aiAssistantEnabled.value && userPermissions.value.includes('use_ai_assistant'))) {
         base.push({
             title: 'Asisten Konten AI',
             href: '/admin/asisten',
             icon: Sparkles,
+        });
+    }
+
+    if (
+        isSuperadmin.value ||
+        userPermissions.value.some((perm) =>
+            ['manage_pages', 'manage_programs', 'manage_psb', 'manage_posts', 'manage_videos'].includes(perm),
+        )
+    ) {
+        base.push({
+            title: 'Panduan MCP',
+            href: '/admin/panduan-mcp',
+            icon: Plug,
         });
     }
 

@@ -162,11 +162,11 @@ class AiAssistantAndByokTest extends TestCase
 
         $editorPosts = User::factory()->create(['is_active' => true]);
         $editorPosts->assignRole(Role::findOrCreate('editor', 'web'));
-        $editorPosts->givePermissionTo(AdminPermissions::MANAGE_POSTS);
+        $editorPosts->givePermissionTo([AdminPermissions::MANAGE_POSTS, AdminPermissions::USE_AI_ASSISTANT]);
 
         $editorVideosOnly = User::factory()->create(['is_active' => true]);
         $editorVideosOnly->assignRole(Role::findOrCreate('editor', 'web'));
-        $editorVideosOnly->givePermissionTo(AdminPermissions::MANAGE_VIDEOS);
+        $editorVideosOnly->givePermissionTo([AdminPermissions::MANAGE_VIDEOS, AdminPermissions::USE_AI_ASSISTANT]);
 
         Http::fakeSequence()
             ->push([
@@ -257,7 +257,7 @@ class AiAssistantAndByokTest extends TestCase
 
         $editorVideosOnly = User::factory()->create(['is_active' => true]);
         $editorVideosOnly->assignRole(Role::findOrCreate('editor', 'web'));
-        $editorVideosOnly->givePermissionTo(AdminPermissions::MANAGE_VIDEOS);
+        $editorVideosOnly->givePermissionTo([AdminPermissions::MANAGE_VIDEOS, AdminPermissions::USE_AI_ASSISTANT]);
 
         Http::fakeSequence()
             ->push([
@@ -484,5 +484,61 @@ class AiAssistantAndByokTest extends TestCase
                 ->has('threads', 0)
                 ->has('initialMessages', 0)
             );
+    }
+
+    public function test_editor_with_only_ai_assistant_permission_can_chat_and_editor_without_it_is_forbidden(): void
+    {
+        $ai = AiSetting::current();
+        $ai->fill([
+            'is_enabled' => true,
+            'provider_preset' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'model' => 'gpt-4o-mini',
+        ]);
+        $ai->setPlainApiKey('sk-live-test-key-3333');
+        $ai->save();
+
+        $editorPostsOnly = User::factory()->create(['is_active' => true]);
+        $editorPostsOnly->assignRole(Role::findOrCreate('editor', 'web'));
+        $editorPostsOnly->givePermissionTo(AdminPermissions::MANAGE_POSTS);
+
+        $this->actingAs($editorPostsOnly)->get(route('admin.assistant.index'))->assertForbidden();
+        $this->actingAs($editorPostsOnly)
+            ->postJson(route('admin.assistant.chat'), ['message' => 'Halo asisten'])
+            ->assertForbidden();
+
+        $editorAiOnly = User::factory()->create(['is_active' => true]);
+        $editorAiOnly->assignRole(Role::findOrCreate('editor', 'web'));
+        $editorAiOnly->givePermissionTo(AdminPermissions::USE_AI_ASSISTANT);
+
+        $this->actingAs($editorAiOnly)->get('/admin/berita')->assertForbidden();
+        $this->actingAs($editorAiOnly)->get('/admin/halaman')->assertForbidden();
+
+        $this->actingAs($editorAiOnly)
+            ->get(route('admin.assistant.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('allowedModules', 0)
+                ->where('permissions.0', AdminPermissions::USE_AI_ASSISTANT)
+            );
+
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Berikut draf pengumuman kegiatan santri yang siap digunakan.',
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($editorAiOnly)
+            ->postJson(route('admin.assistant.chat'), ['message' => 'Tolong buatkan draf pengumuman kerja bakti santri'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonCount(0, 'proposals');
+
+        Http::assertSent(fn ($request) => ! isset($request->data()['tools']));
     }
 }

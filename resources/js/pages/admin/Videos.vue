@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { ExternalLink, Eye, EyeOff, Pencil, Play, Plus, Trash2, X } from 'lucide-vue-next';
 import { ref } from 'vue';
 
 interface VideoItem {
@@ -24,6 +24,7 @@ defineProps<{
 }>();
 
 const editingId = ref<number | null>(null);
+const previewingId = ref<number | null>(null);
 const form = useForm({
     title: '',
     youtube_url: '',
@@ -77,13 +78,45 @@ const deleteVideo = (v: VideoItem) => {
             <div class="space-y-4 md:col-span-2">
                 <div>
                     <h1 class="text-2xl font-bold tracking-tight">Video Kegiatan (YouTube)</h1>
-                    <p class="text-sm text-muted-foreground">Hanya menerima tautan youtube.com atau youtu.be. Thumbnail diambil otomatis.</p>
+                    <p class="text-sm text-muted-foreground">
+                        Hanya menerima tautan youtube.com atau youtu.be. Pastikan video YouTube mengizinkan embed (tidak diblokir pemilik lagu/video).
+                    </p>
                 </div>
 
                 <div class="grid gap-4 sm:grid-cols-2">
                     <div v-for="v in videos" :key="v.id" class="overflow-hidden rounded-xl border bg-card shadow-sm">
                         <div class="relative aspect-video bg-muted">
-                            <img v-if="v.thumbnail_url" :src="v.thumbnail_url" :alt="v.title" class="h-full w-full object-cover" />
+                            <iframe
+                                v-if="previewingId === v.id && v.youtube_id"
+                                :src="`https://www.youtube.com/embed/${v.youtube_id}?autoplay=1&rel=0&playsinline=1`"
+                                :title="v.title"
+                                class="h-full w-full"
+                                referrerpolicy="strict-origin-when-cross-origin"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                allowfullscreen
+                            />
+                            <template v-else>
+                                <img v-if="v.thumbnail_url" :src="v.thumbnail_url" :alt="v.title" class="h-full w-full object-cover" />
+                                <button
+                                    v-if="v.youtube_id"
+                                    type="button"
+                                    @click="previewingId = v.id"
+                                    class="absolute inset-0 flex items-center justify-center bg-black/20 text-white transition hover:bg-black/35"
+                                    :aria-label="`Pratinjau video ${v.title}`"
+                                >
+                                    <span class="flex h-11 w-11 items-center justify-center rounded-full bg-black/75 ring-2 ring-white/80">
+                                        <Play class="ml-0.5 h-5 w-5 fill-current" />
+                                    </span>
+                                </button>
+                            </template>
+                            <button
+                                v-if="previewingId === v.id"
+                                type="button"
+                                @click="previewingId = null"
+                                class="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-black"
+                            >
+                                <X class="h-3 w-3" /> Tutup
+                            </button>
                             <span
                                 class="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                                 :class="
@@ -98,9 +131,18 @@ const deleteVideo = (v: VideoItem) => {
                             </span>
                         </div>
                         <div class="flex items-start justify-between gap-2 p-3">
-                            <div>
+                            <div class="min-w-0">
                                 <p class="text-xs text-muted-foreground">Urutan #{{ v.sort_order }}</p>
-                                <h3 class="font-medium leading-snug">{{ v.title }}</h3>
+                                <h3 class="truncate font-medium leading-snug">{{ v.title }}</h3>
+                                <a
+                                    :href="v.youtube_url"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                                >
+                                    <span>Buka di YouTube</span>
+                                    <ExternalLink class="h-3 w-3" />
+                                </a>
                             </div>
                             <div class="flex shrink-0 gap-1">
                                 <Button variant="ghost" size="sm" @click="editVideo(v)"><Pencil class="h-4 w-4" /></Button>

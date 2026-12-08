@@ -12,6 +12,7 @@ import {
     ImagePlus,
     LoaderCircle,
     MessageSquare,
+    Plug,
     Plus,
     ShieldCheck,
     Sparkles,
@@ -98,6 +99,18 @@ const starterPrompts = computed(() => {
             text: 'Tampilkan kartu Slider Layanan Utama saat ini, saya ingin mengubah tulisannya.',
         });
     }
+    if (prompts.length === 0) {
+        prompts.push(
+            {
+                label: 'Susun Draf Pengumuman',
+                text: 'Bantu saya menyusun draf pengumuman resmi pondok pesantren mengenai:\n',
+            },
+            {
+                label: 'Ide Konten & Redaksi',
+                text: 'Buatkan kerangka tulisan kegiatan pondok pesantren dengan gaya bahasa yang sopan dan informatif.',
+            },
+        );
+    }
     return prompts;
 });
 
@@ -105,7 +118,9 @@ const welcomeMessage: ChatMessage = {
     id: 'welcome',
     role: 'assistant',
     content:
-        'Assalamualaikum. Saya siap membantu menyiapkan draf berita, program pendidikan, jadwal kegiatan, FAQ PSB, video YouTube, dan teks beranda/profil. Setiap perubahan selalu menampilkan kartu pratinjau sebelum disimpan.',
+        props.allowedModules.length > 0
+            ? 'Assalamualaikum. Saya siap membantu menyiapkan draf berita, program pendidikan, jadwal kegiatan, FAQ PSB, video YouTube, dan teks beranda/profil. Setiap perubahan selalu menampilkan kartu pratinjau sebelum disimpan.'
+            : 'Assalamualaikum. Anda sedang berada di mode Konsultasi & Draf Teks Asisten AI. Silakan sampaikan kebutuhan penulisan pengumuman, ide konten, atau pertanyaan pondok untuk saya bantu susunkan drafnya.',
 };
 
 const toRelativePath = (url?: string): string | undefined => {
@@ -535,6 +550,14 @@ onMounted(() => {
 
                     <div class="flex items-center gap-2">
                         <Link
+                            href="/admin/panduan-mcp"
+                            class="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:border-foreground/30 hover:text-foreground"
+                            title="Panduan menghubungkan ke Claude / ChatGPT via MCP"
+                        >
+                            <Plug class="h-3.5 w-3.5" />
+                            <span class="hidden sm:inline">MCP Docs</span>
+                        </Link>
+                        <Link
                             v-if="providerModel && isSuperadmin"
                             href="/admin/pengaturan#asisten-ai"
                             class="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground transition hover:border-foreground/30 hover:text-foreground"
@@ -586,6 +609,12 @@ onMounted(() => {
                                 <span class="font-semibold text-foreground">Hak Akses Anda:</span>
                                 <span v-for="mod in allowedModules" :key="mod" class="rounded-md border border-border bg-background px-2 py-0.5">
                                     {{ mod }}
+                                </span>
+                                <span
+                                    v-if="allowedModules.length === 0"
+                                    class="rounded-md border border-border bg-background px-2 py-0.5"
+                                >
+                                    Mode Konsultasi &amp; Draf Teks (Asisten AI saja)
                                 </span>
                             </div>
                             <div v-if="starterPrompts.length > 0" class="flex flex-wrap gap-2">

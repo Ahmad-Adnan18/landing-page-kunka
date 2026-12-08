@@ -28,12 +28,19 @@ class AssistantController extends Controller
         $user = $request->user();
         $isSuperadmin = $user->hasRole('superadmin');
 
+        abort_unless(
+            $isSuperadmin || $user->can(AdminPermissions::USE_AI_ASSISTANT),
+            403,
+            'Akun Anda tidak memiliki akses ke menu Asisten Konten AI.',
+        );
+
         $allowedModules = collect(AdminPermissions::labels())
-            ->filter(fn (string $label, string $perm) => $perm !== AdminPermissions::MANAGE_DONATIONS && ($isSuperadmin || $user->can($perm)))
+            ->filter(fn (string $label, string $perm) => ! in_array($perm, [
+                AdminPermissions::MANAGE_DONATIONS,
+                AdminPermissions::USE_AI_ASSISTANT,
+            ], true) && ($isSuperadmin || $user->can($perm)))
             ->values()
             ->all();
-
-        abort_if(count($allowedModules) === 0, 403, 'Akun Anda tidak memiliki akses modul konten untuk Asisten AI.');
 
         $setting = AiSetting::current();
 

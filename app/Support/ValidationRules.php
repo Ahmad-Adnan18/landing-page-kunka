@@ -49,7 +49,7 @@ class ValidationRules
             'string',
             'max:255',
             'url',
-            'regex:/^https?:\/\/(www\.)?(youtube\.com\/(watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/i',
+            'regex:/^https?:\/\/((www\.|m\.)?youtube\.com\/(watch\?.*v=|embed\/|shorts\/|live\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/i',
         ]));
     }
 
