@@ -79,11 +79,60 @@ const deletePost = (post: PostRow) => {
                     <option value="">Semua Kategori</option>
                     <option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option>
                 </select>
-                <Input v-model="search" placeholder="Cari judul berita..." class="w-56" />
+                <Input v-model="search" placeholder="Cari judul berita..." class="w-full sm:w-56" />
                 <Button type="submit" variant="outline" size="sm">Cari</Button>
             </form>
 
-            <div class="overflow-x-auto rounded-xl border bg-card shadow-sm">
+            <!-- Mobile Card List -->
+            <div class="space-y-3 md:hidden">
+                <div v-for="post in posts.data" :key="`mobile-${post.id}`" class="rounded-2xl border border-border bg-card p-4 shadow-xs">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0 flex-1 space-y-1">
+                            <div class="flex items-start gap-1.5">
+                                <Star v-if="post.is_featured" class="mt-0.5 h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                                <p class="text-sm font-semibold leading-snug text-foreground">{{ post.title }}</p>
+                            </div>
+                            <p class="truncate text-xs text-muted-foreground">/berita/{{ post.slug }}</p>
+                        </div>
+                        <span
+                            class="inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                            :class="
+                                post.status === 'published'
+                                    ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
+                            "
+                        >
+                            {{ post.status === 'published' ? 'Terbit' : 'Draf' }}
+                        </span>
+                    </div>
+
+                    <div class="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+                        <span class="truncate">{{ categories[post.category] || post.category }} | {{ post.author?.name || '-' }}</span>
+                        <div class="inline-flex shrink-0 items-center gap-1">
+                            <Link :href="route('admin.posts.edit', post.id)" class="inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium text-foreground hover:bg-accent">
+                                <Pencil class="h-3.5 w-3.5" /> Edit
+                            </Link>
+                            <Button
+                                v-if="canDeletePublished || post.status === 'draft'"
+                                variant="ghost"
+                                size="sm"
+                                class="text-destructive"
+                                @click="deletePost(post)"
+                                title="Hapus"
+                            >
+                                <Trash2 class="h-4 w-4" />
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="posts.data.length === 0" class="rounded-2xl border border-dashed bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+                    Belum ada berita.
+                </div>
+            </div>
+
+            <!-- Desktop Table -->
+            <div class="hidden overflow-x-auto rounded-xl border bg-card shadow-sm md:block">
                 <table class="w-full text-left text-sm">
                     <thead class="border-b bg-muted/40 text-xs uppercase text-muted-foreground">
                         <tr>

@@ -86,4 +86,28 @@ class AdminPwaTest extends TestCase
             ->post('/admin/logout')
             ->assertRedirect('/admin/login');
     }
+
+    public function test_mobile_menu_page_renders_for_superadmin_and_editor(): void
+    {
+        $this->get('/admin/menu')->assertRedirect('/login');
+
+        Role::findOrCreate('superadmin', 'web');
+        Role::findOrCreate('editor', 'web');
+
+        $superadmin = User::factory()->create(['is_active' => true]);
+        $superadmin->assignRole('superadmin');
+
+        $this->actingAs($superadmin)
+            ->get('/admin/menu')
+            ->assertOk()
+            ->assertSee('admin\/Menu');
+
+        $editor = User::factory()->create(['is_active' => true]);
+        $editor->assignRole('editor');
+
+        $this->actingAs($editor)
+            ->get('/admin/menu')
+            ->assertOk()
+            ->assertSee('admin\/Menu');
+    }
 }

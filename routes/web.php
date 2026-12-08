@@ -18,6 +18,7 @@ use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\SitemapController;
 use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 
 Route::get('/', [PublicController::class, 'home'])->name('home');
 Route::get('/profil', [PublicController::class, 'profil'])->name('public.profil');
@@ -44,6 +45,7 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
     ->name('admin.')
     ->group(function () {
         Route::get('/', DashboardController::class)->name('dashboard');
+        Route::get('/menu', fn () => Inertia::render('admin/Menu'))->name('menu');
 
         Route::middleware('permission:use_ai_assistant')->group(function () {
             Route::get('/asisten', [AssistantController::class, 'index'])->name('assistant.index');

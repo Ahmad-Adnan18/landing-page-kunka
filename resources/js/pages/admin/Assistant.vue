@@ -453,7 +453,7 @@ onMounted(() => {
     <Head title="Asisten Konten AI" />
 
     <AppLayout :breadcrumbs="[{ title: 'Dasbor', href: '/admin' }, { title: 'Asisten Konten AI', href: '/admin/asisten' }]">
-        <div class="relative flex h-[calc(100dvh-4.1rem)] w-full overflow-hidden bg-background text-foreground">
+        <div class="relative flex h-[calc(100dvh-8.1rem-env(safe-area-inset-bottom))] w-full overflow-hidden bg-background text-foreground md:h-[calc(100dvh-4.1rem)]">
             <!-- Mobile History Drawer Backdrop -->
             <div
                 v-if="mobileDrawerOpen"

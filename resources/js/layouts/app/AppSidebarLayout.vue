@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminMobileBottomNav from '@/components/AdminMobileBottomNav.vue';
 import AppContent from '@/components/AppContent.vue';
 import AppShell from '@/components/AppShell.vue';
 import AppSidebar from '@/components/AppSidebar.vue';
@@ -30,7 +31,7 @@ const flash = computed(() => (page.props.flash as { success?: string; error?: st
 <template>
     <AppShell variant="sidebar">
         <AppSidebar />
-        <AppContent variant="sidebar">
+        <AppContent variant="sidebar" class="pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
             <AppSidebarHeader :breadcrumbs="breadcrumbs" />
             <div
                 v-if="flash.success"
@@ -52,5 +53,6 @@ const flash = computed(() => (page.props.flash as { success?: string; error?: st
             </div>
             <slot />
         </AppContent>
+        <AdminMobileBottomNav />
     </AppShell>
 </template>

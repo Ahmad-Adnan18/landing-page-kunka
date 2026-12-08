@@ -81,7 +81,7 @@ provideSidebarContext({
                 '--sidebar-width': SIDEBAR_WIDTH,
                 '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
             }"
-            :class="cn('group/sidebar-wrapper flex min-h-svh w-full text-sidebar-foreground has-[[data-variant=inset]]:bg-sidebar', props.class)"
+            :class="cn('group/sidebar-wrapper flex min-h-svh w-full max-w-full overflow-x-clip text-sidebar-foreground touch-manipulation has-[[data-variant=inset]]:bg-sidebar', props.class)"
         >
             <slot />
         </div>

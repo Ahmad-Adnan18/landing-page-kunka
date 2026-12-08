@@ -94,7 +94,7 @@ const deleteItem = (d: DonationItem) => {
 
     <AppLayout :breadcrumbs="[{ title: 'Dasbor', href: '/admin' }, { title: 'Donasi', href: '/admin/donasi' }]">
         <div class="mx-auto grid w-full max-w-6xl gap-6 p-4 md:grid-cols-3 md:p-6">
-            <div class="space-y-4 md:col-span-2">
+            <div class="min-w-0 space-y-4 md:col-span-2">
                 <div class="flex items-center justify-between">
                     <div>
                         <h1 class="text-2xl font-bold tracking-tight">Program Donasi & Wakaf</h1>
