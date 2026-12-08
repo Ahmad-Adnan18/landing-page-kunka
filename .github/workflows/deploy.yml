@@ -158,10 +158,16 @@ jobs:
             fi
 
             cd "$APP_DIR"
+            echo "Clearing stale bootstrap cache and discovering packages..."
+            rm -f "$APP_DIR/bootstrap/cache/"*.php
+            "$PHP_BIN" artisan package:discover --ansi --no-interaction
             if [ ! -f "$APP_DIR/storage/oauth-private.key" ] || [ ! -f "$APP_DIR/storage/oauth-public.key" ]; then
+              echo "Generating Laravel Passport OAuth keys..."
               "$PHP_BIN" artisan passport:keys --no-interaction
               chmod 600 "$APP_DIR/storage/oauth-private.key" "$APP_DIR/storage/oauth-public.key" || true
             fi
+            echo "Running database migrations..."
             "$PHP_BIN" artisan migrate --force
+            echo "Rebuilding production optimization caches..."
             "$PHP_BIN" artisan optimize
           '
