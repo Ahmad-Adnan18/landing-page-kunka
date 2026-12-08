@@ -2,6 +2,7 @@
 import { useAppearance } from '@/composables/useAppearance';
 import { Link } from '@inertiajs/vue3';
 import { Moon, Sun } from 'lucide-vue-next';
+import { computed } from 'vue';
 
 defineProps<{
     title?: string;
@@ -9,6 +10,7 @@ defineProps<{
 }>();
 
 const { isDark, toggleLightDark } = useAppearance();
+const isAdminLogin = computed(() => typeof window !== 'undefined' && window.location.pathname === '/admin/login');
 </script>
 
 <template>
@@ -27,7 +29,13 @@ const { isDark, toggleLightDark } = useAppearance();
         <div class="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-sm sm:p-8">
             <div class="flex flex-col gap-6">
                 <div class="flex flex-col items-center gap-3 text-center">
-                    <Link :href="route('home')" class="inline-flex items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-border">
+                    <div
+                        v-if="isAdminLogin"
+                        class="inline-flex items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-border"
+                    >
+                        <img src="/images/logo-kun-karima.png" alt="Pondok Pesantren Kun Karima" class="h-12 w-auto object-contain" />
+                    </div>
+                    <Link v-else :href="route('home')" class="inline-flex items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-border">
                         <img src="/images/logo-kun-karima.png" alt="Pondok Pesantren Kun Karima" class="h-12 w-auto object-contain" />
                     </Link>
                     <div class="space-y-1">

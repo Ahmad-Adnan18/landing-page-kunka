@@ -41,51 +41,59 @@ export function initAdminPwa(): void {
     isInstalled.value = detectStandalone();
     isIosSafari.value = detectIosSafari();
 
-    window.addEventListener('beforeinstallprompt', (event) => {
-        event.preventDefault();
-        deferredPrompt.value = event as BeforeInstallPromptEvent;
-    });
+        if (
+            isInstalled.value ||
+            new URLSearchParams(window.location.search).get('pwa') === '1' ||
+            window.location.pathname === '/admin/login'
+        ) {
+            document.cookie = 'kunka_admin_pwa=1; path=/; max-age=31536000; SameSite=Lax';
+        }
 
-    window.addEventListener('appinstalled', () => {
-        deferredPrompt.value = null;
-        isInstalled.value = true;
-        iosGuideOpen.value = false;
-    });
-
-    if ('serviceWorker' in window.navigator && window.location.pathname.startsWith('/admin')) {
-        window.navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin' }).catch(() => {
-            // Silently ignore on insecure local HTTP origins; works cleanly on localhost and HTTPS.
+        window.addEventListener('beforeinstallprompt', (event) => {
+            event.preventDefault();
+            deferredPrompt.value = event as BeforeInstallPromptEvent;
         });
-    }
-}
 
-export function useAdminPwa() {
-    const canInstall = computed(() => !isInstalled.value && (deferredPrompt.value !== null || isIosSafari.value));
-    const canNativePrompt = computed(() => !isInstalled.value && deferredPrompt.value !== null);
-
-    const promptInstall = async () => {
-        if (deferredPrompt.value) {
-            const promptEvent = deferredPrompt.value;
+        window.addEventListener('appinstalled', () => {
             deferredPrompt.value = null;
-            await promptEvent.prompt();
-            const choice = await promptEvent.userChoice;
-            if (choice.outcome === 'accepted') {
-                isInstalled.value = true;
+            isInstalled.value = true;
+            iosGuideOpen.value = false;
+        });
+
+        if ('serviceWorker' in window.navigator && window.location.pathname.startsWith('/admin')) {
+            window.navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin' }).catch(() => {
+                // Silently ignore on insecure local HTTP origins; works cleanly on localhost and HTTPS.
+            });
+        }
+    }
+
+    export function useAdminPwa() {
+        const canInstall = computed(() => !isInstalled.value && (deferredPrompt.value !== null || isIosSafari.value));
+        const canNativePrompt = computed(() => !isInstalled.value && deferredPrompt.value !== null);
+
+        const promptInstall = async () => {
+            if (deferredPrompt.value) {
+                const promptEvent = deferredPrompt.value;
+                deferredPrompt.value = null;
+                await promptEvent.prompt();
+                const choice = await promptEvent.userChoice;
+                if (choice.outcome === 'accepted') {
+                    isInstalled.value = true;
+                }
+                return;
             }
-            return;
-        }
 
-        if (isIosSafari.value) {
-            iosGuideOpen.value = !iosGuideOpen.value;
-        }
-    };
+            if (isIosSafari.value) {
+                iosGuideOpen.value = !iosGuideOpen.value;
+            }
+        };
 
-    return {
-        canInstall,
-        canNativePrompt,
-        isInstalled,
-        isIosSafari,
-        iosGuideOpen,
-        promptInstall,
-    };
-}
+        return {
+            canInstall,
+            canNativePrompt,
+            isInstalled,
+            isIosSafari,
+            iosGuideOpen,
+            promptInstall,
+        };
+    }

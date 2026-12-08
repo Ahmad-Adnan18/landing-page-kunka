@@ -33,7 +33,11 @@ class EnsureUserIsActive
                 ], 403);
             }
 
-            return redirect()->route('login')->withErrors([
+            $loginRoute = ($request->is('admin', 'admin/*') && ($request->query('pwa') === '1' || $request->cookie('kunka_admin_pwa') === '1'))
+                ? 'admin.login'
+                : 'login';
+
+            return redirect()->route($loginRoute)->withErrors([
                 'email' => 'Akun Anda sedang dinonaktifkan. Hubungi superadmin.',
             ]);
         }

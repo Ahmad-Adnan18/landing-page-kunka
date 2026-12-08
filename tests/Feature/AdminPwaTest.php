@@ -17,7 +17,7 @@ class AdminPwaTest extends TestCase
         $manifest->assertOk();
         $this->assertStringContainsString('application/manifest+json', (string) $manifest->headers->get('Content-Type'));
         $manifest
-            ->assertJsonPath('start_url', '/admin')
+            ->assertJsonPath('start_url', '/admin/login')
             ->assertJsonPath('scope', '/admin')
             ->assertJsonPath('display', 'standalone');
 
@@ -55,5 +55,35 @@ class AdminPwaTest extends TestCase
         $adminResponse->assertOk();
         $this->assertStringContainsString('/admin/manifest.webmanifest', $adminResponse->getContent());
         $this->assertStringContainsString('/pwa/apple-touch-icon.png', $adminResponse->getContent());
+    }
+
+    public function test_pwa_guest_and_logout_flow_stay_inside_admin_scope(): void
+    {
+        $this->get('/admin?pwa=1')->assertRedirect('/admin/login');
+        $this->get('/admin/login')
+            ->assertOk()
+            ->assertSee('/admin/manifest.webmanifest');
+
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole(Role::findOrCreate('superadmin', 'web'));
+
+        $this->post('/admin/login', [
+            'email' => $admin->email,
+            'password' => 'password',
+        ])->assertRedirect('/admin?pwa=1');
+
+        // Opening PWA start_url (/admin/login) while already authenticated jumps straight to /admin (never landing page).
+        $this->actingAs($admin)
+            ->get('/admin/login')
+            ->assertRedirect('/admin');
+
+        $this->actingAs($admin)
+            ->withUnencryptedCookie('kunka_admin_pwa', '1')
+            ->post('/logout')
+            ->assertRedirect('/admin/login');
+
+        $this->actingAs($admin)
+            ->post('/admin/logout')
+            ->assertRedirect('/admin/login');
     }
 }

@@ -5,9 +5,11 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { initAdminPwa } from '@/composables/useAdminPwa';
 import AuthBase from '@/layouts/AuthLayout.vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import { LoaderCircle } from 'lucide-vue-next';
+import { onMounted } from 'vue';
 
 defineProps<{
     status?: string;
@@ -20,8 +22,20 @@ const form = useForm({
     remember: false,
 });
 
+onMounted(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/admin/login') {
+        document.cookie = 'kunka_admin_pwa=1; path=/; max-age=31536000; SameSite=Lax';
+        initAdminPwa();
+    }
+});
+
 const submit = () => {
-    form.post(route('login'), {
+    const postUrl =
+        typeof window !== 'undefined' && window.location.pathname === '/admin/login'
+            ? route('admin.login.store')
+            : route('login');
+
+    form.post(postUrl, {
         onFinish: () => form.reset('password'),
     });
 };

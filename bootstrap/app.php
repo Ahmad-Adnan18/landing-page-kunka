@@ -26,6 +26,20 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
         ]);
 
+        $middleware->encryptCookies(except: [
+            'kunka_admin_pwa',
+        ]);
+
+        $middleware->redirectGuestsTo(function (Request $request): string {
+            if ($request->is('admin', 'admin/*') && ($request->query('pwa') === '1' || $request->cookie('kunka_admin_pwa') === '1')) {
+                return route('admin.login', absolute: false);
+            }
+
+            return route('login', absolute: false);
+        });
+
+        $middleware->redirectUsersTo(fn (): string => route('admin.dashboard', absolute: false));
+
         $middleware->alias([
             'active' => EnsureUserIsActive::class,
             'role' => RoleMiddleware::class,

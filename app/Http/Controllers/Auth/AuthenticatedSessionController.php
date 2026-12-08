@@ -41,11 +41,13 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        $isAdminPwa = $request->is('admin/logout') || $request->cookie('kunka_admin_pwa') === '1';
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        return redirect($isAdminPwa ? route('admin.login', absolute: false) : '/');
     }
 }
