@@ -492,7 +492,7 @@ onMounted(() => {
                             <button
                                 type="button"
                                 @click="selectThread(item.id)"
-                                class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                class="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 text-left [&_*]:cursor-pointer"
                             >
                                 <MessageSquare class="h-3.5 w-3.5 shrink-0 opacity-75" />
                                 <div class="min-w-0 flex-1">

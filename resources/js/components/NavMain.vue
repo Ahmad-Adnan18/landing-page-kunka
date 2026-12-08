@@ -31,9 +31,9 @@ const isItemActive = (href: string) => {
         <SidebarMenu>
             <SidebarMenuItem v-for="item in items" :key="item.title">
                 <SidebarMenuButton as-child :is-active="isItemActive(item.href)" :tooltip="item.title">
-                    <Link :href="item.href">
-                        <component :is="item.icon" aria-hidden="true" />
-                        <span>{{ item.title }}</span>
+                    <Link :href="item.href" class="!cursor-pointer select-none">
+                        <component :is="item.icon" class="pointer-events-none" aria-hidden="true" />
+                        <span class="pointer-events-none group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </Link>
                 </SidebarMenuButton>
             </SidebarMenuItem>

@@ -99,7 +99,9 @@ html {
     }
 
     a[href],
+    a[href] *,
     button,
+    button *,
     summary,
     select,
     label[for],
@@ -120,7 +122,9 @@ html {
     }
 
     :disabled,
-    [aria-disabled='true'] {
+    :disabled *,
+    [aria-disabled='true'],
+    [aria-disabled='true'] * {
         cursor: not-allowed;
     }
 
