@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\DailySchedule;
 use App\Models\Program;
+use App\Services\Cms\ProgramScheduleService;
 use App\Support\ValidationRules;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,8 @@ use Inertia\Response;
  */
 class ProgramController extends Controller
 {
+    public function __construct(private readonly ProgramScheduleService $programService) {}
+
     public function index(): Response
     {
         $programs = Program::query()
@@ -38,46 +41,42 @@ class ProgramController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $validated = $this->validateProgram($request);
-        Program::query()->create($validated);
+        $this->programService->createProgram($this->validateProgram($request));
 
         return back()->with('success', 'Program pendidikan berhasil ditambahkan.');
     }
 
     public function update(Request $request, Program $program): RedirectResponse
     {
-        $validated = $this->validateProgram($request);
-        $program->update($validated);
+        $this->programService->updateProgram($program, $this->validateProgram($request));
 
         return back()->with('success', 'Program pendidikan berhasil diperbarui.');
     }
 
     public function destroy(Program $program): RedirectResponse
     {
-        $program->delete();
+        $this->programService->deleteProgram($program);
 
         return back()->with('success', 'Program pendidikan berhasil dihapus.');
     }
 
     public function storeSchedule(Request $request): RedirectResponse
     {
-        $validated = $this->validateSchedule($request);
-        DailySchedule::query()->create($validated);
+        $this->programService->createSchedule($this->validateSchedule($request));
 
         return back()->with('success', 'Jadwal harian berhasil ditambahkan.');
     }
 
     public function updateSchedule(Request $request, DailySchedule $schedule): RedirectResponse
     {
-        $validated = $this->validateSchedule($request);
-        $schedule->update($validated);
+        $this->programService->updateSchedule($schedule, $this->validateSchedule($request));
 
         return back()->with('success', 'Jadwal harian berhasil diperbarui.');
     }
 
     public function destroySchedule(DailySchedule $schedule): RedirectResponse
     {
-        $schedule->delete();
+        $this->programService->deleteSchedule($schedule);
 
         return back()->with('success', 'Jadwal harian berhasil dihapus.');
     }

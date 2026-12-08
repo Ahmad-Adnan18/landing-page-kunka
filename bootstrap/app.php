@@ -34,8 +34,15 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        $exceptions->respond(function (Response $response, \Throwable $exception, Request $request) {
+        $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
             if ($response->getStatusCode() === 419) {
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'Sesi halaman telah berakhir. Silakan muat ulang halaman (F5) lalu coba lagi.',
+                    ], 419);
+                }
+
                 return back()->with('error', 'Sesi halaman telah berakhir. Halaman sudah disegarkan, silakan ulangi penyimpanan Anda.');
             }
 

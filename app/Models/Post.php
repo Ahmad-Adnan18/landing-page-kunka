@@ -60,7 +60,7 @@ class Post extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['title', 'slug', 'category', 'is_featured', 'status', 'published_at'])
+            ->logOnly(['title', 'slug', 'excerpt', 'body', 'cover', 'category', 'is_featured', 'status', 'published_at'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges()
             ->useLogName('berita');

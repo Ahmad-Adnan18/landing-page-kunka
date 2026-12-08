@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Video;
+use App\Services\Cms\VideoService;
 use App\Support\ValidationRules;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,6 +16,8 @@ use Inertia\Response;
  */
 class VideoController extends Controller
 {
+    public function __construct(private readonly VideoService $videoService) {}
+
     public function index(Request $request): Response
     {
         $videos = Video::query()
@@ -39,27 +42,21 @@ class VideoController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $validated = $this->validateVideo($request);
-        Video::query()->create($validated);
+        $this->videoService->createVideo($this->validateVideo($request));
 
         return back()->with('success', 'Video YouTube berhasil ditambahkan.');
     }
 
     public function update(Request $request, Video $video): RedirectResponse
     {
-        $validated = $this->validateVideo($request);
-        $video->update($validated);
+        $this->videoService->updateVideo($video, $this->validateVideo($request));
 
         return back()->with('success', 'Video YouTube berhasil diperbarui.');
     }
 
     public function destroy(Request $request, Video $video): RedirectResponse
     {
-        if (! $request->user()->hasRole('superadmin') && $video->is_visible) {
-            abort(403, 'Editor hanya dapat menghapus video yang disembunyikan terlebih dahulu.');
-        }
-
-        $video->delete();
+        $this->videoService->deleteVideo($request->user(), $video);
 
         return back()->with('success', 'Video berhasil dihapus.');
     }

@@ -5,20 +5,21 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Page;
 use App\Models\Program;
-use App\Services\ImageService;
+use App\Services\Cms\PageContentService;
 use App\Services\PublicSiteService;
 use App\Support\ValidationRules;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Manages Hero, Portal Slider, and Profil structured content pages.
+ * Manages Hero, Portal Slider, and Profil structured content pages via PageContentService.
  */
 class PageController extends Controller
 {
+    public function __construct(private readonly PageContentService $pageService) {}
+
     public function index(PublicSiteService $publicSite): Response
     {
         $hero = Page::query()->firstOrCreate(
@@ -48,7 +49,7 @@ class PageController extends Controller
         ]);
     }
 
-    public function updateHero(Request $request, ImageService $images): RedirectResponse
+    public function updateHero(Request $request): RedirectResponse
     {
         $validated = $request->validate(
             [
@@ -72,81 +73,17 @@ class PageController extends Controller
             ValidationRules::attributes(),
         );
 
-        $hero = Page::query()->firstOrNew(['key' => 'hero']);
-        $imagePath = $hero->image;
-
-        if ($request->boolean('remove_image') && $imagePath) {
-            $images->delete($this->toRelativeStoragePath($imagePath));
-            $imagePath = null;
-        }
-
-        if ($request->hasFile('image')) {
-            if ($imagePath) {
-                $images->delete($this->toRelativeStoragePath($imagePath));
-            }
-            $stored = $images->storeOptimizedImage($request->file('image'), 'pages', maxWidth: 1600);
-            $imagePath = Storage::url($stored);
-        }
-
-        $previousSlideImages = collect($hero->content['slides'] ?? [])
-            ->pluck('image')
-            ->filter()
-            ->values();
-
-        $slides = [];
-        foreach (($validated['slides'] ?? []) as $index => $slide) {
-            $slideImage = $slide['image'] ?? null;
-            $layout = ($slide['layout'] ?? 'cutout') === 'cover' ? 'cover' : 'cutout';
-
-            if ($request->hasFile("slide_images.{$index}")) {
-                if ($slideImage) {
-                    $images->delete($this->toRelativeStoragePath($slideImage));
-                }
-                $uploadedSlide = $request->file("slide_images.{$index}");
-                $storedSlide = $images->storeOptimizedImage($uploadedSlide, 'hero-slides', maxWidth: 1600);
-                $slideImage = Storage::url($storedSlide);
-            }
-
-            if (! $slideImage) {
-                continue;
-            }
-
-            $slides[] = [
-                'title' => trim((string) ($slide['title'] ?? '')),
-                'subtitle' => trim((string) ($slide['subtitle'] ?? '')),
-                'layout' => $layout,
-                'image' => $slideImage,
-            ];
-        }
-
-        // Remove orphaned slide images that were deleted from the carousel list.
-        $keptSlideImages = collect($slides)->pluck('image')->filter();
-        foreach ($previousSlideImages->diff($keptSlideImages) as $orphanPath) {
-            $images->delete($this->toRelativeStoragePath((string) $orphanPath));
-        }
-
-        $highlights = collect($validated['highlights'] ?? [])
-            ->map(fn ($item) => trim((string) $item))
-            ->filter()
-            ->values()
-            ->all();
-
-        $hero->fill([
-            'title' => $validated['title'],
-            'content' => [
-                'arabic_title' => trim((string) ($validated['arabic_title'] ?? '')),
-                'subtitle' => $validated['subtitle'] ?? '',
-                'cta_label' => $validated['cta_label'],
-                'highlights' => $highlights,
-                'slides' => $slides,
-            ],
-            'image' => $imagePath,
-        ])->save();
+        $this->pageService->updateHero(
+            $validated,
+            $request->file('slide_images', []) ?: [],
+            $request->file('image'),
+            $request->boolean('remove_image'),
+        );
 
         return back()->with('success', 'Konten Hero berhasil diperbarui.');
     }
 
-    public function updateProfile(Request $request, ImageService $images): RedirectResponse
+    public function updateProfile(Request $request): RedirectResponse
     {
         $validated = $request->validate(
             [
@@ -170,58 +107,12 @@ class PageController extends Controller
             ValidationRules::attributes(),
         );
 
-        $profil = Page::query()->firstOrNew(['key' => 'profil']);
-        $imagePath = $profil->image;
-
-        if ($request->boolean('remove_image') && $imagePath) {
-            $images->delete($this->toRelativeStoragePath($imagePath));
-            $imagePath = null;
-        }
-
-        if ($request->hasFile('image')) {
-            if ($imagePath) {
-                $images->delete($this->toRelativeStoragePath($imagePath));
-            }
-            $stored = $images->storeOptimizedImage($request->file('image'), 'pages', maxWidth: 1600);
-            $imagePath = Storage::url($stored);
-        }
-
-        $caretakers = [];
-        foreach (($validated['caretakers'] ?? []) as $index => $caretaker) {
-            $photo = $caretaker['photo'] ?? null;
-            if ($request->hasFile("caretaker_photos.{$index}")) {
-                if ($photo) {
-                    $images->delete($this->toRelativeStoragePath($photo));
-                }
-                $storedPhoto = $images->storeOptimizedImage($request->file("caretaker_photos.{$index}"), 'caretakers', maxWidth: 800);
-                $photo = Storage::url($storedPhoto);
-            }
-
-            $caretakers[] = [
-                'name' => trim((string) $caretaker['name']),
-                'role' => trim((string) ($caretaker['role'] ?? '')),
-                'bio' => trim((string) ($caretaker['bio'] ?? '')),
-                'photo' => $photo ?: null,
-            ];
-        }
-
-        $missions = collect($validated['missions'] ?? [])
-            ->map(fn ($item) => trim((string) $item))
-            ->filter()
-            ->values()
-            ->all();
-
-        $profil->fill([
-            'title' => $validated['title'],
-            'content' => [
-                'history' => $validated['history'] ?? '',
-                'vision' => $validated['vision'] ?? '',
-                'missions' => $missions,
-                'caretakers' => $caretakers,
-                'legality' => $validated['legality'] ?? '',
-            ],
-            'image' => $imagePath,
-        ])->save();
+        $this->pageService->updateProfile(
+            $validated,
+            $request->file('caretaker_photos', []) ?: [],
+            $request->file('image'),
+            $request->boolean('remove_image'),
+        );
 
         return back()->with('success', 'Konten Profil pondok berhasil diperbarui.');
     }
@@ -268,33 +159,8 @@ class PageController extends Controller
             ],
         );
 
-        $slides = collect($validated['slides'])
-            ->map(fn (array $slide) => [
-                'kicker' => trim((string) ($slide['kicker'] ?? '')),
-                'title' => trim((string) $slide['title']),
-                'description' => trim((string) ($slide['description'] ?? '')),
-                'cta' => trim((string) $slide['cta']),
-                'href' => trim((string) $slide['href']),
-                'theme' => $slide['theme'],
-            ])
-            ->values()
-            ->all();
-
-        $portal = Page::query()->firstOrNew(['key' => 'portal']);
-        $portal->fill([
-            'title' => 'Slider Layanan Utama',
-            'content' => [
-                'slides' => $slides,
-            ],
-        ])->save();
+        $this->pageService->updatePortal($validated['slides']);
 
         return back()->with('success', 'Slider Layanan Utama berhasil diperbarui.');
-    }
-
-    private function toRelativeStoragePath(string $urlOrPath): string
-    {
-        return str_starts_with($urlOrPath, '/storage/')
-            ? substr($urlOrPath, strlen('/storage/'))
-            : ltrim($urlOrPath, '/');
     }
 }

@@ -44,7 +44,7 @@ class Program extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['name', 'level', 'sort_order', 'is_active'])
+            ->logOnly(['name', 'level', 'description', 'daily_activities', 'sort_order', 'is_active'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges()
             ->useLogName('program');

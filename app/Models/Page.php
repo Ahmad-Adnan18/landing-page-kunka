@@ -39,7 +39,7 @@ class Page extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['key', 'title', 'image'])
+            ->logOnly(['key', 'title', 'content', 'image'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges()
             ->useLogName('halaman');

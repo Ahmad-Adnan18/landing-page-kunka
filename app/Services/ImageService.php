@@ -95,4 +95,30 @@ class ImageService
             Storage::disk('public')->delete($path);
         }
     }
+
+    /**
+     * Delete a stored file given either a /storage/... URL or a relative disk path.
+     */
+    public function deleteByUrl(?string $urlOrPath): void
+    {
+        $relative = $this->toRelativeStoragePath($urlOrPath);
+        if ($relative !== '') {
+            $this->delete($relative);
+        }
+    }
+
+    /**
+     * Convert a /storage/... URL or relative path into a public-disk relative path.
+     */
+    public function toRelativeStoragePath(?string $urlOrPath): string
+    {
+        $trimmed = trim((string) $urlOrPath);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        return str_starts_with($trimmed, '/storage/')
+            ? substr($trimmed, strlen('/storage/'))
+            : ltrim($trimmed, '/');
+    }
 }

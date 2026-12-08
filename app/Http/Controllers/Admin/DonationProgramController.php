@@ -82,13 +82,11 @@ class DonationProgramController extends Controller
 
         $imagePath = $donation->image;
         if ($request->boolean('remove_image') && $imagePath) {
-            $images->delete($this->toRelativeStoragePath($imagePath));
+            $images->deleteByUrl($imagePath);
             $imagePath = null;
         }
         if ($request->hasFile('image')) {
-            if ($imagePath) {
-                $images->delete($this->toRelativeStoragePath($imagePath));
-            }
+            $images->deleteByUrl($imagePath);
             $imagePath = Storage::url($images->storeAsWebp($request->file('image'), 'donations', maxWidth: 1200));
         }
 
@@ -116,9 +114,7 @@ class DonationProgramController extends Controller
     {
         abort_unless($request->user()->hasRole('superadmin'), 403, 'Hanya superadmin yang dapat menghapus program donasi.');
 
-        if ($donation->image) {
-            $images->delete($this->toRelativeStoragePath($donation->image));
-        }
+        $images->deleteByUrl($donation->image);
 
         $donation->delete();
 
@@ -148,12 +144,5 @@ class DonationProgramController extends Controller
             ValidationRules::messages(),
             ValidationRules::attributes(),
         );
-    }
-
-    private function toRelativeStoragePath(string $urlOrPath): string
-    {
-        return str_starts_with($urlOrPath, '/storage/')
-            ? substr($urlOrPath, strlen('/storage/'))
-            : ltrim($urlOrPath, '/');
     }
 }

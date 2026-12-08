@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\ActivityLogController;
+use App\Http\Controllers\Admin\AssistantController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DonationProgramController;
 use App\Http\Controllers\Admin\MediaUploadController;
@@ -37,6 +38,13 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
     ->name('admin.')
     ->group(function () {
         Route::get('/', DashboardController::class)->name('dashboard');
+
+        Route::get('/asisten', [AssistantController::class, 'index'])->name('assistant.index');
+        Route::post('/asisten/chat', [AssistantController::class, 'chat'])
+            ->middleware('throttle:30,1')
+            ->name('assistant.chat');
+        Route::post('/asisten/apply', [AssistantController::class, 'apply'])->name('assistant.apply');
+        Route::post('/asisten/discard', [AssistantController::class, 'discard'])->name('assistant.discard');
 
         Route::post('/media/upload', [MediaUploadController::class, 'store'])
             ->middleware('permission:manage_posts|manage_pages')
@@ -95,6 +103,8 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
         Route::middleware('role:superadmin')->group(function () {
             Route::get('/pengaturan', [SettingController::class, 'edit'])->name('settings.index');
             Route::post('/pengaturan', [SettingController::class, 'update'])->name('settings.update');
+            Route::post('/pengaturan/ai', [SettingController::class, 'updateAi'])->name('settings.ai.update');
+            Route::post('/pengaturan/ai/test', [SettingController::class, 'testAi'])->name('settings.ai.test');
 
             Route::get('/pengguna', [UserController::class, 'index'])->name('users.index');
             Route::post('/pengguna', [UserController::class, 'store'])->name('users.store');

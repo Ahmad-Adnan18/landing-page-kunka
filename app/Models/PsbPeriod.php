@@ -50,7 +50,7 @@ class PsbPeriod extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['year', 'is_active', 'is_open', 'show_banner', 'brochure_path'])
+            ->logOnly(['year', 'is_active', 'is_open', 'show_banner', 'banner_image', 'schedule', 'requirements', 'fees', 'flow', 'brochure_path'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges()
             ->useLogName('psb');

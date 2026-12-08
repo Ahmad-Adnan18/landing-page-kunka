@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\AiSetting;
 use App\Models\Setting;
 use App\Support\AdminPermissions;
 use Illuminate\Foundation\Inspiring;
@@ -69,6 +70,7 @@ class HandleInertiaRequests extends Middleware
                 'umami_script_url' => $settings['umami_script_url'] ?? null,
                 'ga4_measurement_id' => $settings['ga4_measurement_id'] ?? null,
             ],
+            'aiAssistantEnabled' => fn () => $user ? AiSetting::isReady() : false,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

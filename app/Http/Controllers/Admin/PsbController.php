@@ -5,12 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Faq;
 use App\Models\PsbPeriod;
-use App\Services\ImageService;
+use App\Services\Cms\PsbService;
 use App\Support\ValidationRules;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,6 +17,8 @@ use Inertia\Response;
  */
 class PsbController extends Controller
 {
+    public function __construct(private readonly PsbService $psbService) {}
+
     public function index(): Response
     {
         return Inertia::render('admin/Psb', [
@@ -27,123 +27,55 @@ class PsbController extends Controller
         ]);
     }
 
-    public function storePeriod(Request $request, ImageService $images): RedirectResponse
+    public function storePeriod(Request $request): RedirectResponse
     {
-        $validated = $this->validatePeriod($request);
-
-        DB::transaction(function () use ($request, $validated, $images) {
-            if ($validated['is_active']) {
-                PsbPeriod::query()->update(['is_active' => false]);
-            }
-
-            $bannerPath = $request->hasFile('banner_image')
-                ? Storage::url($images->storeAsWebp($request->file('banner_image'), 'psb-banners', maxWidth: 1600))
-                : null;
-
-            $brochurePath = $request->hasFile('brochure')
-                ? Storage::url($request->file('brochure')->store('brochures', 'public'))
-                : null;
-
-            PsbPeriod::query()->create([
-                'year' => $validated['year'],
-                'is_active' => (bool) $validated['is_active'],
-                'is_open' => (bool) $validated['is_open'],
-                'show_banner' => (bool) $validated['show_banner'],
-                'banner_image' => $bannerPath,
-                'schedule' => $validated['schedule'] ?? [],
-                'requirements' => $validated['requirements'] ?? '',
-                'fees' => $validated['fees'] ?? [],
-                'flow' => $validated['flow'] ?? '',
-                'brochure_path' => $brochurePath,
-            ]);
-        });
+        $this->psbService->createPeriod(
+            $this->validatePeriod($request),
+            $request->file('banner_image'),
+            $request->file('brochure'),
+        );
 
         return back()->with('success', 'Periode PSB berhasil ditambahkan.');
     }
 
-    public function updatePeriod(Request $request, PsbPeriod $period, ImageService $images): RedirectResponse
+    public function updatePeriod(Request $request, PsbPeriod $period): RedirectResponse
     {
-        $validated = $this->validatePeriod($request);
-
-        DB::transaction(function () use ($request, $period, $validated, $images) {
-            if ($validated['is_active']) {
-                PsbPeriod::query()->where('id', '!=', $period->id)->update(['is_active' => false]);
-            }
-
-            $bannerPath = $period->banner_image;
-            if ($request->boolean('remove_banner') && $bannerPath) {
-                $images->delete($this->toRelativeStoragePath($bannerPath));
-                $bannerPath = null;
-            }
-            if ($request->hasFile('banner_image')) {
-                if ($bannerPath) {
-                    $images->delete($this->toRelativeStoragePath($bannerPath));
-                }
-                $bannerPath = Storage::url($images->storeAsWebp($request->file('banner_image'), 'psb-banners', maxWidth: 1600));
-            }
-
-            $brochurePath = $period->brochure_path;
-            if ($request->boolean('remove_brochure') && $brochurePath) {
-                $images->delete($this->toRelativeStoragePath($brochurePath));
-                $brochurePath = null;
-            }
-            if ($request->hasFile('brochure')) {
-                if ($brochurePath) {
-                    $images->delete($this->toRelativeStoragePath($brochurePath));
-                }
-                $brochurePath = Storage::url($request->file('brochure')->store('brochures', 'public'));
-            }
-
-            $period->update([
-                'year' => $validated['year'],
-                'is_active' => (bool) $validated['is_active'],
-                'is_open' => (bool) $validated['is_open'],
-                'show_banner' => (bool) $validated['show_banner'],
-                'banner_image' => $bannerPath,
-                'schedule' => $validated['schedule'] ?? [],
-                'requirements' => $validated['requirements'] ?? '',
-                'fees' => $validated['fees'] ?? [],
-                'flow' => $validated['flow'] ?? '',
-                'brochure_path' => $brochurePath,
-            ]);
-        });
+        $this->psbService->updatePeriod(
+            $period,
+            $this->validatePeriod($request),
+            $request->file('banner_image'),
+            $request->boolean('remove_banner'),
+            $request->file('brochure'),
+            $request->boolean('remove_brochure'),
+        );
 
         return back()->with('success', 'Informasi PSB berhasil diperbarui.');
     }
 
-    public function destroyPeriod(PsbPeriod $period, ImageService $images): RedirectResponse
+    public function destroyPeriod(PsbPeriod $period): RedirectResponse
     {
-        if ($period->banner_image) {
-            $images->delete($this->toRelativeStoragePath($period->banner_image));
-        }
-        if ($period->brochure_path) {
-            $images->delete($this->toRelativeStoragePath($period->brochure_path));
-        }
-
-        $period->delete();
+        $this->psbService->deletePeriod($period);
 
         return back()->with('success', 'Periode PSB berhasil dihapus.');
     }
 
     public function storeFaq(Request $request): RedirectResponse
     {
-        $validated = $this->validateFaq($request);
-        Faq::query()->create($validated);
+        $this->psbService->createFaq($this->validateFaq($request));
 
         return back()->with('success', 'FAQ PSB berhasil ditambahkan.');
     }
 
     public function updateFaq(Request $request, Faq $faq): RedirectResponse
     {
-        $validated = $this->validateFaq($request);
-        $faq->update($validated);
+        $this->psbService->updateFaq($faq, $this->validateFaq($request));
 
         return back()->with('success', 'FAQ PSB berhasil diperbarui.');
     }
 
     public function destroyFaq(Faq $faq): RedirectResponse
     {
-        $faq->delete();
+        $this->psbService->deleteFaq($faq);
 
         return back()->with('success', 'FAQ PSB berhasil dihapus.');
     }
@@ -192,12 +124,5 @@ class PsbController extends Controller
             ValidationRules::messages(),
             ValidationRules::attributes(),
         );
-    }
-
-    private function toRelativeStoragePath(string $urlOrPath): string
-    {
-        return str_starts_with($urlOrPath, '/storage/')
-            ? substr($urlOrPath, strlen('/storage/'))
-            : ltrim($urlOrPath, '/');
     }
 }
