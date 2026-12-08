@@ -20,6 +20,7 @@ use App\Services\HtmlSanitizerService;
 use App\Services\PublicSiteService;
 use App\Support\AdminPermissions;
 use App\Support\ValidationRules;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -57,10 +58,12 @@ class AssistantToolRegistry
             'propose_create_post_draft' => [AdminPermissions::MANAGE_POSTS],
             'propose_update_post_draft' => [AdminPermissions::MANAGE_POSTS],
             'propose_upsert_video' => [AdminPermissions::MANAGE_VIDEOS],
+            'propose_upsert_program' => [AdminPermissions::MANAGE_PROGRAMS],
             'propose_upsert_schedule' => [AdminPermissions::MANAGE_PROGRAMS],
             'propose_upsert_faq' => [AdminPermissions::MANAGE_PSB],
             'propose_update_hero_text' => [AdminPermissions::MANAGE_PAGES],
             'propose_update_portal_slides' => [AdminPermissions::MANAGE_PAGES],
+            'propose_update_profile_text' => [AdminPermissions::MANAGE_PAGES],
         ];
     }
 
@@ -122,10 +125,12 @@ class AssistantToolRegistry
             'propose_create_post_draft' => $this->buildCreatePostProposal($args),
             'propose_update_post_draft' => $this->buildUpdatePostProposal($args),
             'propose_upsert_video' => $this->buildUpsertVideoProposal($args),
+            'propose_upsert_program' => $this->buildUpsertProgramProposal($args),
             'propose_upsert_schedule' => $this->buildUpsertScheduleProposal($args),
             'propose_upsert_faq' => $this->buildUpsertFaqProposal($args),
             'propose_update_hero_text' => $this->buildUpdateHeroTextProposal($args),
             'propose_update_portal_slides' => $this->buildUpdatePortalSlidesProposal($args),
+            'propose_update_profile_text' => $this->buildUpdateProfileTextProposal($args),
             default => ['kind' => 'error', 'output' => ['error' => 'Tool tidak dikenal.']],
         };
     }
@@ -149,10 +154,12 @@ class AssistantToolRegistry
             'propose_create_post_draft' => $this->commitCreatePost($user, $payload),
             'propose_update_post_draft' => $this->commitUpdatePost($payload),
             'propose_upsert_video' => $this->commitUpsertVideo($payload),
+            'propose_upsert_program' => $this->commitUpsertProgram($payload),
             'propose_upsert_schedule' => $this->commitUpsertSchedule($payload),
             'propose_upsert_faq' => $this->commitUpsertFaq($payload),
             'propose_update_hero_text' => $this->commitUpdateHeroText($payload),
             'propose_update_portal_slides' => $this->commitUpdatePortalSlides($payload),
+            'propose_update_profile_text' => $this->commitUpdateProfileText($payload),
             default => abort(422, 'Jenis usulan aksi tidak valid.'),
         };
     }
@@ -164,6 +171,7 @@ class AssistantToolRegistry
     {
         $hero = Page::query()->where('key', 'hero')->first();
         $portal = Page::query()->where('key', 'portal')->first();
+        $profil = Page::query()->where('key', 'profil')->first();
         $psb = $this->publicSite->activePsbPeriod();
         $levels = Program::query()->active()->take(4)->pluck('level')->filter()->values()->all();
 
@@ -177,6 +185,13 @@ class AssistantToolRegistry
                 'slides_count' => count($hero?->content['slides'] ?? []),
             ],
             'portal_slides' => $this->publicSite->portalSlides($portal, $psb, $levels),
+            'profil' => [
+                'title' => $profil?->title ?? 'Profil Pondok Pesantren Kun Karima',
+                'history' => $profil?->content['history'] ?? '',
+                'vision' => $profil?->content['vision'] ?? '',
+                'missions' => $profil?->content['missions'] ?? [],
+                'legality' => $profil?->content['legality'] ?? '',
+            ],
         ];
     }
 
@@ -235,7 +250,7 @@ class AssistantToolRegistry
         return [
             'programs' => Program::query()
                 ->orderBy('sort_order')
-                ->get(['id', 'name', 'level', 'is_active', 'sort_order'])
+                ->get(['id', 'name', 'level', 'description', 'daily_activities', 'is_active', 'sort_order'])
                 ->toArray(),
             'schedules' => DailySchedule::query()
                 ->with('program:id,name,level')
@@ -334,13 +349,22 @@ class AssistantToolRegistry
             return ['kind' => 'error', 'output' => ['error' => 'Berita dengan ID tersebut tidak ditemukan. Panggil list_posts terlebih dahulu.']];
         }
 
+        $merged = [
+            'title' => $args['title'] ?? $post->title,
+            'category' => $args['category'] ?? $post->category,
+            'excerpt' => $args['excerpt'] ?? $post->excerpt,
+            'body_html' => $args['body_html'] ?? $post->body,
+            'cover_url' => $args['cover_url'] ?? null,
+        ];
+
         $validator = Validator::make(
-            $args,
+            $merged,
             [
                 'title' => ['required', 'string', 'max:150'],
                 'category' => ['required', Rule::in(array_keys(Post::CATEGORIES))],
                 'excerpt' => ['nullable', 'string', 'max:400'],
                 'body_html' => ['required', 'string', 'max:30000'],
+                'cover_url' => ['nullable', 'string', 'max:500'],
             ],
             ValidationRules::messages(),
             ValidationRules::attributes(),
@@ -352,6 +376,11 @@ class AssistantToolRegistry
 
         $data = $validator->validated();
         $cleanBody = $this->sanitizer->clean($this->ensureHtmlParagraphs((string) $data['body_html']));
+        $cover = $this->resolveExistingStorageUrl($data['cover_url'] ?? null);
+        if (($data['cover_url'] ?? '') !== '' && $cover === null) {
+            return ['kind' => 'error', 'output' => ['error' => 'Path gambar sampul tidak ditemukan di galeri server. Panggil list_media terlebih dahulu.']];
+        }
+
         $warnings = $post->status === Post::STATUS_PUBLISHED
             ? ['Perhatian: Artikel ini berstatus Tayang Publik. Perubahan akan langsung terlihat di halaman berita.']
             : [];
@@ -363,6 +392,7 @@ class AssistantToolRegistry
             'category' => (string) $data['category'],
             'excerpt' => trim((string) ($data['excerpt'] ?? '')) ?: Str::limit(trim(strip_tags($cleanBody)), 180),
             'body' => $cleanBody,
+            'cover' => $cover ?? $post->cover,
             'is_featured' => $post->is_featured,
             'status' => $post->status,
             'published_at' => $post->published_at?->toDateTimeString(),
@@ -384,6 +414,7 @@ class AssistantToolRegistry
                 'Kategori' => Post::CATEGORIES[$payload['category']],
                 'Ringkasan' => $payload['excerpt'],
                 'Status' => $post->status === Post::STATUS_PUBLISHED ? 'Tayang Publik' : 'Draf',
+                'Gambar Sampul' => $payload['cover'] ?: '(Tetap tanpa gambar)',
             ],
             warnings: $warnings,
             payload: $payload,
@@ -402,8 +433,15 @@ class AssistantToolRegistry
             return ['kind' => 'error', 'output' => ['error' => 'Video dengan ID tersebut tidak ditemukan.']];
         }
 
+        $merged = [
+            'title' => $args['title'] ?? $existing?->title,
+            'youtube_url' => $args['youtube_url'] ?? $existing?->youtube_url,
+            'sort_order' => $args['sort_order'] ?? null,
+            'is_visible' => $args['is_visible'] ?? null,
+        ];
+
         $validator = Validator::make(
-            $args,
+            $merged,
             [
                 'title' => ['required', 'string', 'max:150'],
                 'youtube_url' => ValidationRules::youtubeUrl(required: true),
@@ -424,7 +462,7 @@ class AssistantToolRegistry
             'title' => trim((string) $data['title']),
             'youtube_url' => trim((string) $data['youtube_url']),
             'sort_order' => (int) ($data['sort_order'] ?? $existing?->sort_order ?? (Video::query()->max('sort_order') + 1)),
-            'is_visible' => array_key_exists('is_visible', $data) ? (bool) $data['is_visible'] : ($existing?->is_visible ?? true),
+            'is_visible' => ($data['is_visible'] ?? null) !== null ? (bool) $data['is_visible'] : ($existing?->is_visible ?? true),
         ];
 
         return $this->makeProposal(
@@ -451,6 +489,76 @@ class AssistantToolRegistry
      * @param  array<string, mixed>  $args
      * @return array{kind: 'proposal'|'error', output: array<string, mixed>, proposal?: array<string, mixed>}
      */
+    private function buildUpsertProgramProposal(array $args): array
+    {
+        $programId = isset($args['program_id']) && (int) $args['program_id'] > 0 ? (int) $args['program_id'] : null;
+        $existing = $programId ? Program::query()->find($programId) : null;
+        if ($programId && ! $existing) {
+            return ['kind' => 'error', 'output' => ['error' => 'Program pendidikan dengan ID tersebut tidak ditemukan.']];
+        }
+
+        $merged = [
+            'name' => $args['name'] ?? $existing?->name,
+            'level' => $args['level'] ?? $existing?->level,
+            'description' => $args['description'] ?? $existing?->description,
+            'daily_activities' => $args['daily_activities'] ?? $existing?->daily_activities,
+            'sort_order' => $args['sort_order'] ?? null,
+            'is_active' => $args['is_active'] ?? null,
+        ];
+
+        $validator = Validator::make(
+            $merged,
+            [
+                'name' => ['required', 'string', 'max:120'],
+                'level' => ['required', 'string', 'max:80'],
+                'description' => ['nullable', 'string', 'max:3000'],
+                'daily_activities' => ['nullable', 'string', 'max:3000'],
+                'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
+                'is_active' => ['nullable', 'boolean'],
+            ],
+            ValidationRules::messages(),
+            ValidationRules::attributes(),
+        );
+
+        if ($validator->fails()) {
+            return ['kind' => 'error', 'output' => ['error' => $validator->errors()->first()]];
+        }
+
+        $data = $validator->validated();
+        $payload = [
+            'program_id' => $existing?->id,
+            'name' => trim((string) $data['name']),
+            'level' => trim((string) $data['level']),
+            'description' => trim((string) ($data['description'] ?? '')),
+            'daily_activities' => trim((string) ($data['daily_activities'] ?? '')),
+            'sort_order' => (int) ($data['sort_order'] ?? $existing?->sort_order ?? (Program::query()->max('sort_order') + 1)),
+            'is_active' => ($data['is_active'] ?? null) !== null ? (bool) $data['is_active'] : ($existing?->is_active ?? true),
+        ];
+
+        return $this->makeProposal(
+            tool: 'propose_upsert_program',
+            permission: AdminPermissions::MANAGE_PROGRAMS,
+            module: 'Program Pendidikan',
+            actionLabel: $existing ? "Perbarui Program #{$existing->id}" : 'Tambah Program Pendidikan Baru',
+            summary: "{$payload['level']} - {$payload['name']}",
+            before: $existing
+                ? ['Jenjang' => $existing->level, 'Nama' => $existing->name, 'Aktif' => $existing->is_active ? 'Ya' : 'Tidak']
+                : ['Status' => 'Program baru'],
+            after: [
+                'Jenjang' => $payload['level'],
+                'Nama' => $payload['name'],
+                'Deskripsi' => Str::limit($payload['description'] ?: '-', 160),
+                'Aktif' => $payload['is_active'] ? 'Ya' : 'Tidak',
+            ],
+            warnings: [],
+            payload: $payload,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $args
+     * @return array{kind: 'proposal'|'error', output: array<string, mixed>, proposal?: array<string, mixed>}
+     */
     private function buildUpsertScheduleProposal(array $args): array
     {
         $scheduleId = isset($args['schedule_id']) && (int) $args['schedule_id'] > 0 ? (int) $args['schedule_id'] : null;
@@ -459,8 +567,19 @@ class AssistantToolRegistry
             return ['kind' => 'error', 'output' => ['error' => 'Jadwal dengan ID tersebut tidak ditemukan.']];
         }
 
+        $rawProgramId = array_key_exists('program_id', $args) ? $args['program_id'] : $existing?->program_id;
+        $normalizedProgramId = is_numeric($rawProgramId) && (int) $rawProgramId > 0 ? (int) $rawProgramId : null;
+
+        $merged = [
+            'program_id' => $normalizedProgramId,
+            'time_range' => $args['time_range'] ?? $existing?->time_range,
+            'activity' => $args['activity'] ?? $existing?->activity,
+            'description' => $args['description'] ?? $existing?->description,
+            'sort_order' => $args['sort_order'] ?? null,
+        ];
+
         $validator = Validator::make(
-            $args,
+            $merged,
             [
                 'program_id' => ['nullable', 'integer', 'exists:programs,id'],
                 'time_range' => ['required', 'string', 'max:50'],
@@ -521,8 +640,14 @@ class AssistantToolRegistry
             return ['kind' => 'error', 'output' => ['error' => 'FAQ dengan ID tersebut tidak ditemukan.']];
         }
 
+        $merged = [
+            'question' => $args['question'] ?? $existing?->question,
+            'answer' => $args['answer'] ?? $existing?->answer,
+            'sort_order' => $args['sort_order'] ?? null,
+        ];
+
         $validator = Validator::make(
-            $args,
+            $merged,
             [
                 'question' => ['required', 'string', 'max:255'],
                 'answer' => ['required', 'string', 'max:3000'],
@@ -568,8 +693,16 @@ class AssistantToolRegistry
      */
     private function buildUpdateHeroTextProposal(array $args): array
     {
+        $hero = Page::query()->where('key', 'hero')->first();
+        $merged = [
+            'title' => $args['title'] ?? ($hero?->title ?: 'Pondok Pesantren Kun Karima'),
+            'subtitle' => $args['subtitle'] ?? null,
+            'cta_label' => $args['cta_label'] ?? null,
+            'highlights' => $args['highlights'] ?? null,
+        ];
+
         $validator = Validator::make(
-            $args,
+            $merged,
             [
                 'title' => ['required', 'string', 'max:150'],
                 'subtitle' => ['nullable', 'string', 'max:300'],
@@ -585,7 +718,6 @@ class AssistantToolRegistry
             return ['kind' => 'error', 'output' => ['error' => $validator->errors()->first()]];
         }
 
-        $hero = Page::query()->where('key', 'hero')->first();
         $data = $validator->validated();
         $highlights = collect($data['highlights'] ?? ($hero?->content['highlights'] ?? []))
             ->map(fn ($item) => trim((string) $item))
@@ -689,6 +821,77 @@ class AssistantToolRegistry
     }
 
     /**
+     * @param  array<string, mixed>  $args
+     * @return array{kind: 'proposal'|'error', output: array<string, mixed>, proposal?: array<string, mixed>}
+     */
+    private function buildUpdateProfileTextProposal(array $args): array
+    {
+        $profil = Page::query()->where('key', 'profil')->first();
+        $content = is_array($profil?->content) ? $profil->content : [];
+
+        $merged = [
+            'title' => $args['title'] ?? ($profil?->title ?: 'Profil Pondok Pesantren Kun Karima'),
+            'history' => array_key_exists('history', $args) ? $args['history'] : ($content['history'] ?? ''),
+            'vision' => array_key_exists('vision', $args) ? $args['vision'] : ($content['vision'] ?? ''),
+            'missions' => array_key_exists('missions', $args) ? $args['missions'] : ($content['missions'] ?? []),
+            'legality' => array_key_exists('legality', $args) ? $args['legality'] : ($content['legality'] ?? ''),
+        ];
+
+        $validator = Validator::make(
+            $merged,
+            [
+                'title' => ['required', 'string', 'max:150'],
+                'history' => ['nullable', 'string', 'max:5000'],
+                'vision' => ['nullable', 'string', 'max:1000'],
+                'missions' => ['nullable', 'array', 'max:12'],
+                'missions.*' => ['nullable', 'string', 'max:300'],
+                'legality' => ['nullable', 'string', 'max:1000'],
+            ],
+            ValidationRules::messages(),
+            ValidationRules::attributes(),
+        );
+
+        if ($validator->fails()) {
+            return ['kind' => 'error', 'output' => ['error' => $validator->errors()->first()]];
+        }
+
+        $data = $validator->validated();
+        $missions = collect($data['missions'] ?? [])
+            ->map(fn ($item) => trim((string) $item))
+            ->filter()
+            ->values()
+            ->all();
+
+        $payload = [
+            'title' => trim((string) $data['title']),
+            'history' => trim((string) ($data['history'] ?? '')),
+            'vision' => trim((string) ($data['vision'] ?? '')),
+            'missions' => $missions,
+            'legality' => trim((string) ($data['legality'] ?? '')),
+        ];
+
+        return $this->makeProposal(
+            tool: 'propose_update_profile_text',
+            permission: AdminPermissions::MANAGE_PAGES,
+            module: 'Halaman Profil',
+            actionLabel: 'Perbarui Teks Profil Pondok',
+            summary: "Memperbarui profil \"{$payload['title']}\".",
+            before: [
+                'Judul Profil' => $profil?->title ?? 'Profil Pondok Pesantren Kun Karima',
+                'Visi' => Str::limit((string) ($content['vision'] ?? '-'), 140),
+                'Jumlah Misi' => count($content['missions'] ?? []).' poin',
+            ],
+            after: [
+                'Judul Profil' => $payload['title'],
+                'Visi' => Str::limit($payload['vision'] ?: '-', 140),
+                'Jumlah Misi' => count($missions).' poin',
+            ],
+            warnings: ['Foto profil utama dan data/foto pengasuh tetap dipertahankan.'],
+            payload: $payload,
+        );
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @return array{message: string, redirect_url: string}
      */
@@ -698,7 +901,7 @@ class AssistantToolRegistry
 
         return [
             'message' => "Draf berita \"{$post->title}\" berhasil disimpan.",
-            'redirect_url' => route('admin.posts.edit', $post),
+            'redirect_url' => route('admin.posts.edit', $post, false),
         ];
     }
 
@@ -713,7 +916,7 @@ class AssistantToolRegistry
 
         return [
             'message' => "Berita \"{$updated->title}\" berhasil diperbarui.",
-            'redirect_url' => route('admin.posts.edit', $updated),
+            'redirect_url' => route('admin.posts.edit', $updated, false),
         ];
     }
 
@@ -730,7 +933,7 @@ class AssistantToolRegistry
 
             return [
                 'message' => "Video \"{$payload['title']}\" berhasil diperbarui.",
-                'redirect_url' => route('admin.videos.index'),
+                'redirect_url' => route('admin.videos.index', [], false),
             ];
         }
 
@@ -738,7 +941,32 @@ class AssistantToolRegistry
 
         return [
             'message' => "Video \"{$video->title}\" berhasil ditambahkan.",
-            'redirect_url' => route('admin.videos.index'),
+            'redirect_url' => route('admin.videos.index', [], false),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{message: string, redirect_url: string}
+     */
+    private function commitUpsertProgram(array $payload): array
+    {
+        $programId = $payload['program_id'] ?? null;
+        if ($programId) {
+            $program = Program::query()->findOrFail((int) $programId);
+            $this->programService->updateProgram($program, $payload);
+
+            return [
+                'message' => "Program \"{$payload['level']} - {$payload['name']}\" berhasil diperbarui.",
+                'redirect_url' => route('admin.programs.index', [], false),
+            ];
+        }
+
+        $program = $this->programService->createProgram($payload);
+
+        return [
+            'message' => "Program \"{$program->level} - {$program->name}\" berhasil ditambahkan.",
+            'redirect_url' => route('admin.programs.index', [], false),
         ];
     }
 
@@ -755,7 +983,7 @@ class AssistantToolRegistry
 
             return [
                 'message' => "Jadwal \"{$payload['activity']}\" berhasil diperbarui.",
-                'redirect_url' => route('admin.programs.index'),
+                'redirect_url' => route('admin.programs.index', [], false),
             ];
         }
 
@@ -763,7 +991,7 @@ class AssistantToolRegistry
 
         return [
             'message' => "Jadwal \"{$schedule->activity}\" berhasil ditambahkan.",
-            'redirect_url' => route('admin.programs.index'),
+            'redirect_url' => route('admin.programs.index', [], false),
         ];
     }
 
@@ -780,7 +1008,7 @@ class AssistantToolRegistry
 
             return [
                 'message' => 'FAQ PSB berhasil diperbarui.',
-                'redirect_url' => route('admin.psb.index'),
+                'redirect_url' => route('admin.psb.index', [], false),
             ];
         }
 
@@ -788,7 +1016,7 @@ class AssistantToolRegistry
 
         return [
             'message' => 'FAQ PSB baru berhasil ditambahkan.',
-            'redirect_url' => route('admin.psb.index'),
+            'redirect_url' => route('admin.psb.index', [], false),
         ];
     }
 
@@ -802,7 +1030,7 @@ class AssistantToolRegistry
 
         return [
             'message' => 'Teks Hero beranda berhasil diperbarui.',
-            'redirect_url' => route('admin.pages.index'),
+            'redirect_url' => route('admin.pages.index', [], false),
         ];
     }
 
@@ -816,7 +1044,21 @@ class AssistantToolRegistry
 
         return [
             'message' => 'Slider Layanan Utama berhasil diperbarui.',
-            'redirect_url' => route('admin.pages.index'),
+            'redirect_url' => route('admin.pages.index', [], false),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{message: string, redirect_url: string}
+     */
+    private function commitUpdateProfileText(array $payload): array
+    {
+        $this->pageService->updateProfileText($payload);
+
+        return [
+            'message' => 'Teks Profil Pondok berhasil diperbarui.',
+            'redirect_url' => route('admin.pages.index', [], false),
         ];
     }
 
@@ -878,7 +1120,20 @@ class AssistantToolRegistry
             }
         }
 
-        return null;
+        $relative = str_starts_with($trimmed, '/storage/')
+            ? ltrim(substr($trimmed, strlen('/storage/')), '/')
+            : ltrim($trimmed, '/');
+
+        if ($relative === '' || str_contains($relative, '..')) {
+            return null;
+        }
+
+        $folder = explode('/', $relative)[0] ?? '';
+        if (! in_array($folder, MediaLibraryService::IMAGE_DIRECTORIES, true)) {
+            return null;
+        }
+
+        return Storage::disk('public')->exists($relative) ? Storage::url($relative) : null;
     }
 
     private function ensureHtmlParagraphs(string $text): string
@@ -909,7 +1164,7 @@ class AssistantToolRegistry
                 'type' => 'function',
                 'function' => [
                     'name' => 'get_hero_and_portal',
-                    'description' => 'Membaca data teks Hero beranda dan daftar kartu Slider Layanan Utama saat ini.',
+                    'description' => 'Membaca data teks Hero beranda, daftar kartu Slider Layanan Utama, dan teks halaman Profil Pondok saat ini.',
                     'parameters' => ['type' => 'object', 'properties' => new \stdClass],
                 ],
             ],
@@ -981,7 +1236,7 @@ class AssistantToolRegistry
                 'type' => 'function',
                 'function' => [
                     'name' => 'propose_update_post_draft',
-                    'description' => 'Mengusulkan revisi teks berita yang sudah ada berdasarkan post_id dari list_posts.',
+                    'description' => 'Mengusulkan revisi berita yang sudah ada berdasarkan post_id dari list_posts. Cukup isi field yang ingin diubah.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -990,8 +1245,9 @@ class AssistantToolRegistry
                             'category' => ['type' => 'string', 'enum' => ['umum', 'wali_santri', 'alumni']],
                             'excerpt' => ['type' => 'string'],
                             'body_html' => ['type' => 'string'],
+                            'cover_url' => ['type' => 'string', 'description' => 'Opsional. URL /storage/... dari list_media atau lampiran user.'],
                         ],
-                        'required' => ['post_id', 'title', 'category', 'body_html'],
+                        'required' => ['post_id'],
                     ],
                 ],
             ],
@@ -1016,13 +1272,33 @@ class AssistantToolRegistry
             [
                 'type' => 'function',
                 'function' => [
+                    'name' => 'propose_upsert_program',
+                    'description' => 'Mengusulkan penambahan atau pembaruan jenjang Program Pendidikan (isi program_id untuk edit yang sudah ada).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'program_id' => ['type' => 'integer'],
+                            'level' => ['type' => 'string', 'description' => 'Misal: SMP Islam Terpadu, SMA IT, Tahfidz Takhassus'],
+                            'name' => ['type' => 'string', 'description' => 'Nama/fokus program'],
+                            'description' => ['type' => 'string'],
+                            'daily_activities' => ['type' => 'string'],
+                            'sort_order' => ['type' => 'integer'],
+                            'is_active' => ['type' => 'boolean'],
+                        ],
+                        'required' => ['level', 'name'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
                     'name' => 'propose_upsert_schedule',
-                    'description' => 'Mengusulkan penambahan atau pembaruan jadwal harian santri (umum jika program_id null).',
+                    'description' => 'Mengusulkan penambahan atau pembaruan jadwal harian santri (kosongkan atau isi 0 pada program_id untuk jadwal umum pondok).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'schedule_id' => ['type' => 'integer'],
-                            'program_id' => ['type' => ['integer', 'null']],
+                            'program_id' => ['type' => 'integer', 'description' => 'Opsional ID program dari list_programs_and_schedules; kosongkan untuk jadwal umum'],
                             'time_range' => ['type' => 'string', 'description' => 'Contoh: 04.30 - 05.30'],
                             'activity' => ['type' => 'string'],
                             'description' => ['type' => 'string'],
@@ -1053,7 +1329,7 @@ class AssistantToolRegistry
                 'type' => 'function',
                 'function' => [
                     'name' => 'propose_update_hero_text',
-                    'description' => 'Mengusulkan perubahan judul utama atau poin keunggulan di bagian Hero beranda (tidak mengubah kaligrafi Arab atau foto).',
+                    'description' => 'Mengusulkan perubahan judul utama, subjudul, tombol CTA, atau poin keunggulan di bagian Hero beranda (tidak mengubah kaligrafi Arab atau foto).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -1062,7 +1338,23 @@ class AssistantToolRegistry
                             'cta_label' => ['type' => 'string'],
                             'highlights' => ['type' => 'array', 'items' => ['type' => 'string']],
                         ],
-                        'required' => ['title'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'propose_update_profile_text',
+                    'description' => 'Mengusulkan perubahan teks Sejarah, Visi, Misi, atau Legalitas di halaman Profil Pondok (tetap mempertahankan foto dan data pengasuh).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'title' => ['type' => 'string'],
+                            'history' => ['type' => 'string'],
+                            'vision' => ['type' => 'string'],
+                            'missions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'legality' => ['type' => 'string'],
+                        ],
                     ],
                 ],
             ],

@@ -15,7 +15,7 @@ use RuntimeException;
  */
 class AssistantOrchestrator
 {
-    private const MAX_TOOL_TURNS = 4;
+    private const MAX_TOOL_TURNS = 6;
 
     public function __construct(
         private readonly OpenAiCompatibleClient $client,
@@ -178,10 +178,11 @@ class AssistantOrchestrator
             "Pengguna saat ini: {$user->name} (Peran: {$roleLabel}). Berkomunikasilah dengan bahasa Indonesia yang sopan, ringkas, dan mudah dipahami pengurus pondok non-teknis.",
             'Aturan ketat:',
             '1. Selalu baca data terbaru memakai tool baca (get_hero_and_portal, list_posts, list_videos, list_programs_and_schedules, list_psb_and_faqs, list_media) sebelum mengusulkan edit agar ID dan isi saat ini akurat.',
-            '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar berita gunakan hanya URL dari list_media atau lampiran pengguna.',
-            '3. Semua tool ubah/tambah hanya membuat USULAN PRATINJAU. Jelaskan ringkas apa yang disiapkan lalu arahkan pengguna memeriksa kartu pratinjau dan menekan Terapkan Perubahan.',
-            '4. Untuk berita baru, selalu simpan sebagai Draf (draft) supaya admin meninjau dulu sebelum Terbitkan.',
-            '5. Jangan pernah mencoba mengubah hak akses pengguna, tautan/nomor WhatsApp donasi, pengaturan analitik, atau teks kaligrafi Arab.',
+            '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar sampul berita, pakai HANYA URL dari list_media atau URL [Lampiran gambar ...] dari pengguna.',
+            '3. WAJIB memanggil tool propose_* (propose_create_post_draft, propose_update_post_draft, propose_upsert_video, propose_upsert_program, propose_upsert_schedule, propose_upsert_faq, propose_update_hero_text, propose_update_portal_slides, propose_update_profile_text) setiap kali admin meminta membuat atau mengubah konten agar muncul KARTU PRATINJAU di UI. Jangan hanya menulis teks contoh di chat tanpa memanggil tool propose_*.',
+            '4. Semua tool propose_* hanya membuat USULAN PRATINJAU (belum tersimpan). Jelaskan ringkas apa yang disiapkan lalu arahkan pengguna meninjau kartu pratinjau dan menekan tombol Terapkan Perubahan.',
+            '5. Untuk berita baru, selalu berstatus Draf (draft) supaya admin meninjau dulu sebelum menekan Terbitkan di menu Berita.',
+            '6. Jika admin meminta aksi yang sengaja dibatasi demi keamanan (hapus data, terbitkan berita langsung, ubah nomor WhatsApp/tujuan donasi, ubah biaya/syarat PSB, ubah foto carousel/pengasuh, atau kelola pengguna/role), sampaikan dengan jujur batasannya dan arahkan ke menu panel admin terkait.',
         ]);
 
         $messages = [

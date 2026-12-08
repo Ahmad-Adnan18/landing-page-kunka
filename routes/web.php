@@ -45,6 +45,7 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
             ->name('assistant.chat');
         Route::post('/asisten/apply', [AssistantController::class, 'apply'])->name('assistant.apply');
         Route::post('/asisten/discard', [AssistantController::class, 'discard'])->name('assistant.discard');
+        Route::post('/asisten/reset', [AssistantController::class, 'reset'])->name('assistant.reset');
 
         Route::post('/media/upload', [MediaUploadController::class, 'store'])
             ->middleware('permission:manage_posts|manage_pages')

@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Storage;
  */
 class MediaLibraryService
 {
-    private const IMAGE_DIRECTORIES = ['uploads', 'posts', 'hero-slides', 'pages', 'psb-banners', 'donations'];
+    public const IMAGE_DIRECTORIES = ['uploads', 'posts', 'hero-slides', 'pages', 'psb-banners', 'donations', 'news-inline', 'caretakers'];
 
     private const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
 

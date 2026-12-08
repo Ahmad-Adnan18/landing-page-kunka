@@ -12,6 +12,7 @@ use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Role;
@@ -341,5 +342,147 @@ class AiAssistantAndByokTest extends TestCase
             ->postJson(route('admin.assistant.chat'), ['message' => 'halo'])
             ->assertStatus(403)
             ->assertJsonPath('ok', false);
+    }
+
+    public function test_ai_assistant_accepts_news_inline_attachments_long_history_and_new_tools(): void
+    {
+        Storage::fake('public');
+        Storage::disk('public')->put('news-inline/sample.webp', 'fake-image');
+
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole(Role::findOrCreate('superadmin', 'web'));
+
+        AiSetting::current()->update([
+            'is_enabled' => true,
+            'provider_preset' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'model' => 'gpt-4o-mini',
+            'api_key_encrypted' => Crypt::encryptString('sk-valid-test-key-123456'),
+        ]);
+
+        Http::fakeSequence('https://api.openai.com/v1/chat/completions')
+            ->push([
+                'choices' => [[
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => '',
+                        'tool_calls' => [
+                            [
+                                'id' => 'call_inline_post',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'propose_create_post_draft',
+                                    'arguments' => json_encode([
+                                        'title' => 'Berita Dengan Foto Lampiran',
+                                        'category' => 'umum',
+                                        'body_html' => '<p>Konten kegiatan pondok.</p>',
+                                        'cover_url' => '/storage/news-inline/sample.webp',
+                                    ]),
+                                ],
+                            ],
+                            [
+                                'id' => 'call_program',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'propose_upsert_program',
+                                    'arguments' => json_encode([
+                                        'level' => 'SMA IT',
+                                        'name' => 'Tahfidz & Sains',
+                                        'description' => 'Program unggulan SMA.',
+                                    ]),
+                                ],
+                            ],
+                        ],
+                    ],
+                ]],
+            ], 200)
+            ->push([
+                'choices' => [[
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Draf berita dan program sudah disiapkan di kartu pratinjau.',
+                    ],
+                ]],
+            ], 200);
+
+        $longAssistantHistory = str_repeat('a', 3500);
+
+        $chatResponse = $this->actingAs($admin)
+            ->postJson(route('admin.assistant.chat'), [
+                'message' => 'Buatkan draf berita pakai foto ini dan tambah program SMA IT.',
+                'attached_media_url' => '/storage/news-inline/sample.webp',
+                'history' => [
+                    ['role' => 'assistant', 'content' => $longAssistantHistory],
+                ],
+            ]);
+
+        $chatResponse->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonCount(2, 'proposals');
+
+        $postProposalId = $chatResponse->json('proposals.0.id');
+        $programProposalId = $chatResponse->json('proposals.1.id');
+
+        $applyPost = $this->actingAs($admin)
+            ->postJson(route('admin.assistant.apply'), ['proposal_id' => $postProposalId]);
+        $applyPost->assertOk()->assertJsonPath('ok', true);
+        $this->assertStringStartsWith('/admin/berita/', (string) $applyPost->json('redirect_url'));
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.assistant.apply'), ['proposal_id' => $programProposalId])
+            ->assertOk()
+            ->assertJsonPath('redirect_url', '/admin/program');
+
+        $this->assertDatabaseHas('posts', [
+            'title' => 'Berita Dengan Foto Lampiran',
+            'cover' => '/storage/news-inline/sample.webp',
+        ]);
+        $this->assertDatabaseHas('programs', [
+            'level' => 'SMA IT',
+            'name' => 'Tahfidz & Sains',
+        ]);
+
+        $threadId = $chatResponse->json('thread.id');
+        $this->assertNotNull($threadId);
+
+        // Reload halaman Asisten harus memuat ulang riwayat chat & status proposal yang sudah diterapkan.
+        $this->actingAs($admin)
+            ->get(route('admin.assistant.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('threads', 1)
+                ->where('activeThreadId', $threadId)
+                ->has('initialMessages', 2)
+                ->where('initialMessages.0.role', 'user')
+                ->where('initialMessages.0.attachedMediaUrl', '/storage/news-inline/sample.webp')
+                ->where('initialMessages.1.role', 'assistant')
+                ->where('initialMessages.1.proposals.0.status', 'applied')
+                ->where('initialMessages.1.proposals.1.status', 'applied')
+                ->where('initialMessages.1.proposals.1.redirect_url', '/admin/program')
+            );
+
+        // Parameter ?new=1 membuka obrolan baru tanpa menghapus riwayat sebelumnya.
+        $this->actingAs($admin)
+            ->get(route('admin.assistant.index', ['new' => 1]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('threads', 1)
+                ->where('activeThreadId', null)
+                ->has('initialMessages', 0)
+            );
+
+        // Reset obrolan menghapus riwayat thread tersebut dari database.
+        $this->actingAs($admin)
+            ->postJson(route('admin.assistant.reset'), ['thread_id' => $threadId])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->actingAs($admin)
+            ->get(route('admin.assistant.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('threads', 0)
+                ->has('initialMessages', 0)
+            );
     }
 }

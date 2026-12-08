@@ -219,4 +219,38 @@ class PageContentService
 
         return $profil;
     }
+
+    /**
+     * Update Profil text sections (history, vision, missions, legality) while keeping photos and caretakers intact.
+     *
+     * @param  array{title?: string, history?: string, vision?: string, missions?: list<string>, legality?: string}  $data
+     */
+    public function updateProfileText(array $data): Page
+    {
+        $profil = Page::query()->firstOrCreate(
+            ['key' => 'profil'],
+            ['title' => 'Profil Pondok Pesantren Kun Karima', 'content' => []],
+        );
+
+        $content = is_array($profil->content) ? $profil->content : [];
+
+        $missions = array_key_exists('missions', $data)
+            ? collect($data['missions'])->map(fn ($item) => trim((string) $item))->filter()->values()->all()
+            : ($content['missions'] ?? []);
+
+        $profil->fill([
+            'title' => isset($data['title']) && trim((string) $data['title']) !== ''
+                ? trim((string) $data['title'])
+                : $profil->title,
+            'content' => [
+                'history' => array_key_exists('history', $data) ? trim((string) $data['history']) : (string) ($content['history'] ?? ''),
+                'vision' => array_key_exists('vision', $data) ? trim((string) $data['vision']) : (string) ($content['vision'] ?? ''),
+                'missions' => $missions,
+                'caretakers' => $content['caretakers'] ?? [],
+                'legality' => array_key_exists('legality', $data) ? trim((string) $data['legality']) : (string) ($content['legality'] ?? ''),
+            ],
+        ])->save();
+
+        return $profil;
+    }
 }

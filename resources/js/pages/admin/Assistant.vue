@@ -2,19 +2,23 @@
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { adminFetchJson } from '@/lib/adminFetch';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     AlertTriangle,
+    ArrowUp,
     CheckCircle2,
     ExternalLink,
+    History,
     ImagePlus,
     LoaderCircle,
-    Send,
+    MessageSquare,
+    Plus,
     ShieldCheck,
     Sparkles,
+    Trash2,
     X,
 } from 'lucide-vue-next';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 interface ProposalCard {
     id: string;
@@ -24,7 +28,7 @@ interface ProposalCard {
     before: Record<string, string>;
     after: Record<string, string>;
     warnings: string[];
-    status?: 'pending' | 'applied' | 'discarded';
+    status?: 'pending' | 'applied' | 'discarded' | 'expired';
     result_message?: string;
     redirect_url?: string;
     applying?: boolean;
@@ -38,12 +42,26 @@ interface ChatMessage {
     proposals?: ProposalCard[];
 }
 
+interface ChatThreadSummary {
+    id: number;
+    title: string;
+    updated_label: string;
+}
+
+interface InlineToken {
+    type: 'text' | 'bold' | 'code';
+    text: string;
+}
+
 const props = defineProps<{
     aiReady: boolean;
     providerModel: string;
     isSuperadmin: boolean;
     allowedModules: string[];
     permissions: string[];
+    threads?: ChatThreadSummary[];
+    activeThreadId?: number | null;
+    initialMessages?: ChatMessage[];
 }>();
 
 const hasPerm = (perm: string) => props.isSuperadmin || props.permissions.includes(perm);
@@ -83,21 +101,96 @@ const starterPrompts = computed(() => {
     return prompts;
 });
 
-const messages = ref<ChatMessage[]>([
-    {
-        id: 'welcome',
-        role: 'assistant',
-        content:
-            'Assalamualaikum. Saya siap membantu menyiapkan draf berita, jadwal kegiatan, FAQ PSB, video YouTube, dan teks beranda. Setiap perubahan tidak langsung disimpan sebelum Anda meninjau kartu pratinjau dan menekan Terapkan Perubahan.',
-    },
-]);
+const welcomeMessage: ChatMessage = {
+    id: 'welcome',
+    role: 'assistant',
+    content:
+        'Assalamualaikum. Saya siap membantu menyiapkan draf berita, program pendidikan, jadwal kegiatan, FAQ PSB, video YouTube, dan teks beranda/profil. Setiap perubahan selalu menampilkan kartu pratinjau sebelum disimpan.',
+};
 
+const toRelativePath = (url?: string): string | undefined => {
+    if (!url) return undefined;
+    try {
+        const parsed = new URL(url, window.location.origin);
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+        return url.startsWith('/') ? url : `/${url}`;
+    }
+};
+
+const hydrateMessages = (saved?: ChatMessage[]): ChatMessage[] => {
+    if (!saved || saved.length === 0) {
+        return [welcomeMessage];
+    }
+
+    return saved.map((msg) => ({
+        ...msg,
+        proposals: (msg.proposals ?? []).map((p) => ({
+            ...p,
+            redirect_url: toRelativePath(p.redirect_url),
+            applying: false,
+        })),
+    }));
+};
+
+/**
+ * Tokenize simple inline markdown (**bold**, `code`) without v-html for safe rendering.
+ */
+const parseInlineTokens = (content: string): InlineToken[] => {
+    const tokens: InlineToken[] = [];
+    const regex = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = regex.exec(content)) !== null) {
+        if (match.index > lastIndex) {
+            tokens.push({ type: 'text', text: content.slice(lastIndex, match.index) });
+        }
+
+        const matched = match[0];
+        if (matched.startsWith('**') && matched.endsWith('**')) {
+            tokens.push({ type: 'bold', text: matched.slice(2, -2) });
+        } else if (matched.startsWith('`') && matched.endsWith('`')) {
+            tokens.push({ type: 'code', text: matched.slice(1, -1) });
+        }
+
+        lastIndex = regex.lastIndex;
+    }
+
+    if (lastIndex < content.length) {
+        tokens.push({ type: 'text', text: content.slice(lastIndex) });
+    }
+
+    return tokens;
+};
+
+const threadList = ref<ChatThreadSummary[]>([...(props.threads ?? [])]);
+const currentThreadId = ref<number | null>(props.activeThreadId ?? null);
+const messages = ref<ChatMessage[]>(hydrateMessages(props.initialMessages));
+
+const activeThreadTitle = computed(
+    () => threadList.value.find((t) => t.id === currentThreadId.value)?.title ?? 'Obrolan Baru',
+);
+
+const historyOpen = ref(true);
+const mobileDrawerOpen = ref(false);
 const inputMessage = ref('');
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const sending = ref(false);
 const errorBanner = ref<string | null>(null);
 const attachedMediaUrl = ref<string | null>(null);
 const uploadingMedia = ref(false);
 const chatScrollRef = ref<HTMLElement | null>(null);
+
+watch(
+    () => [props.threads, props.activeThreadId, props.initialMessages] as const,
+    ([nextThreads, nextThreadId, nextMessages]) => {
+        threadList.value = [...(nextThreads ?? [])];
+        currentThreadId.value = nextThreadId ?? null;
+        messages.value = hydrateMessages(nextMessages);
+        scrollToBottom();
+    },
+);
 
 const scrollToBottom = async () => {
     await nextTick();
@@ -106,8 +199,68 @@ const scrollToBottom = async () => {
     }
 };
 
-const useStarterPrompt = (text: string) => {
+const autoResizeTextarea = () => {
+    const el = textareaRef.value;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+};
+
+const useStarterPrompt = async (text: string) => {
     inputMessage.value = text;
+    await nextTick();
+    autoResizeTextarea();
+    textareaRef.value?.focus();
+};
+
+const toggleHistoryPanel = () => {
+    if (window.innerWidth < 768) {
+        mobileDrawerOpen.value = !mobileDrawerOpen.value;
+    } else {
+        historyOpen.value = !historyOpen.value;
+    }
+};
+
+const startNewChat = () => {
+    if (sending.value) return;
+    mobileDrawerOpen.value = false;
+    currentThreadId.value = null;
+    messages.value = [welcomeMessage];
+    attachedMediaUrl.value = null;
+    errorBanner.value = null;
+    router.get(route('admin.assistant.index', { new: 1 }, false), {}, { preserveState: false, replace: true });
+};
+
+const selectThread = (threadId: number) => {
+    if (sending.value || threadId === currentThreadId.value) {
+        mobileDrawerOpen.value = false;
+        return;
+    }
+    mobileDrawerOpen.value = false;
+    router.get(route('admin.assistant.index', { thread: threadId }, false), {}, { preserveScroll: true });
+};
+
+const deleteThread = async (threadId: number) => {
+    if (sending.value) return;
+    errorBanner.value = null;
+
+    try {
+        await adminFetchJson(route('admin.assistant.reset', undefined, false), {
+            json: { thread_id: threadId },
+        });
+        threadList.value = threadList.value.filter((t) => t.id !== threadId);
+
+        if (currentThreadId.value === threadId) {
+            currentThreadId.value = null;
+            messages.value = [welcomeMessage];
+            const nextThread = threadList.value[0];
+            if (nextThread) {
+                selectThread(nextThread.id);
+            }
+        }
+    } catch (err) {
+        errorBanner.value = err instanceof Error ? err.message : 'Gagal menghapus riwayat obrolan.';
+    }
 };
 
 const uploadAttachment = async (event: Event) => {
@@ -155,7 +308,17 @@ const sendMessage = async () => {
     const history = messages.value
         .filter((m) => m.id !== 'welcome')
         .slice(-10)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => {
+            const proposalSummary = (m.proposals ?? [])
+                .map((p) => `[Pratinjau ${p.action_label}: ${p.summary} (${p.status ?? 'pending'})]`)
+                .join(' ');
+            const combined = proposalSummary ? `${m.content}\n${proposalSummary}` : m.content;
+
+            return {
+                role: m.role,
+                content: combined.slice(0, 2000),
+            };
+        });
 
     messages.value.push({
         id: `u-${Date.now()}`,
@@ -166,17 +329,21 @@ const sendMessage = async () => {
 
     inputMessage.value = '';
     attachedMediaUrl.value = null;
+    await nextTick();
+    autoResizeTextarea();
     sending.value = true;
     await scrollToBottom();
 
     try {
         const res = await adminFetchJson<{
             ok?: boolean;
+            thread?: ChatThreadSummary;
             reply?: string;
             message?: string;
             proposals?: ProposalCard[];
         }>(route('admin.assistant.chat', undefined, false), {
             json: {
+                thread_id: currentThreadId.value,
                 message: text,
                 attached_media_url: mediaForTurn,
                 history,
@@ -186,6 +353,12 @@ const sendMessage = async () => {
         const payload = res.data;
         if (!res.ok || !payload?.ok) {
             throw new Error(payload?.message ?? 'Asisten AI gagal memproses permintaan.');
+        }
+
+        if (payload.thread) {
+            currentThreadId.value = payload.thread.id;
+            const remaining = threadList.value.filter((t) => t.id !== payload.thread!.id);
+            threadList.value = [payload.thread, ...remaining];
         }
 
         messages.value.push({
@@ -226,7 +399,7 @@ const applyProposal = async (proposal: ProposalCard) => {
 
         proposal.status = 'applied';
         proposal.result_message = payload.message ?? 'Perubahan berhasil diterapkan.';
-        proposal.redirect_url = payload.redirect_url;
+        proposal.redirect_url = toRelativePath(payload.redirect_url);
     } catch (err) {
         errorBanner.value = err instanceof Error ? err.message : 'Gagal menerapkan perubahan.';
     } finally {
@@ -253,229 +426,390 @@ const onComposerKeydown = (event: KeyboardEvent) => {
         sendMessage();
     }
 };
+
+onMounted(() => {
+    if (messages.value.length > 1) {
+        scrollToBottom();
+    }
+});
 </script>
 
 <template>
     <Head title="Asisten Konten AI" />
 
     <AppLayout :breadcrumbs="[{ title: 'Dasbor', href: '/admin' }, { title: 'Asisten Konten AI', href: '/admin/asisten' }]">
-        <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 p-4 md:p-6">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <div class="flex items-center gap-2">
-                        <Sparkles class="h-5 w-5 text-primary" />
-                        <h1 class="text-2xl font-bold tracking-tight">Asisten Konten AI</h1>
-                    </div>
-                    <p class="text-sm text-muted-foreground">
-                        Kelola draf berita, video YouTube, jadwal kegiatan, FAQ, dan teks beranda memakai bahasa sehari-hari.
-                    </p>
-                </div>
-
-                <div v-if="providerModel" class="flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
-                    <ShieldCheck class="h-3.5 w-3.5 text-emerald-600" />
-                    <span>Model: {{ providerModel }}</span>
-                </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <span class="font-medium text-foreground">Akses Anda:</span>
-                <span v-for="mod in allowedModules" :key="mod" class="rounded-md border bg-card px-2 py-0.5">
-                    {{ mod }}
-                </span>
-            </div>
-
+        <div class="relative flex h-[calc(100dvh-4.1rem)] w-full overflow-hidden bg-background text-foreground">
+            <!-- Mobile History Drawer Backdrop -->
             <div
-                v-if="!aiReady"
-                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200"
+                v-if="mobileDrawerOpen"
+                class="fixed inset-0 z-40 bg-black/50 md:hidden"
+                @click="mobileDrawerOpen = false"
+            />
+
+            <!-- Slim Collapsible Conversation History Panel (solid surface, neutral high-contrast in light & dark mode) -->
+            <aside
+                class="z-50 flex h-full shrink-0 flex-col border-r border-border bg-card transition-all duration-200 ease-in-out dark:bg-zinc-900"
+                :class="[
+                    mobileDrawerOpen ? 'fixed inset-y-0 left-0 w-72 max-w-[82vw] shadow-2xl md:static md:shadow-none' : 'hidden md:flex',
+                    historyOpen ? 'md:w-64' : 'md:w-0 md:overflow-hidden md:border-r-0',
+                ]"
             >
-                <div class="space-y-0.5">
-                    <p class="font-semibold">Asisten Konten AI belum diaktifkan</p>
-                    <p class="text-xs opacity-90">
-                        {{
-                            isSuperadmin
-                                ? 'Masukkan API Key provider pilihan Anda (misal Google Gemini atau OpenAI) di menu Pengaturan Situs.'
-                                : 'Minta Superadmin untuk mengaktifkan dan memasang API Key AI di menu Pengaturan Situs.'
-                        }}
-                    </p>
-                </div>
-                <Link
-                    v-if="isSuperadmin"
-                    href="/admin/pengaturan#asisten-ai"
-                    class="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground"
-                >
-                    Atur API Key AI
-                </Link>
-            </div>
-
-            <div v-if="starterPrompts.length > 0 && aiReady" class="flex flex-wrap gap-2">
-                <button
-                    v-for="item in starterPrompts"
-                    :key="item.label"
-                    type="button"
-                    @click="useStarterPrompt(item.text)"
-                    class="rounded-full border bg-card px-3 py-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:bg-accent"
-                >
-                    {{ item.label }}
-                </button>
-            </div>
-
-            <div
-                ref="chatScrollRef"
-                class="flex min-h-[340px] max-h-[55vh] flex-1 flex-col gap-4 overflow-y-auto rounded-xl border bg-card p-4 shadow-sm"
-            >
-                <div v-for="msg in messages" :key="msg.id" class="flex flex-col gap-2" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
-                    <div
-                        class="max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap"
-                        :class="
-                            msg.role === 'user'
-                                ? 'bg-primary text-primary-foreground'
-                                : 'border bg-background text-foreground'
-                        "
+                <div class="flex items-center justify-between gap-2 border-b border-border p-3">
+                    <Button type="button" variant="outline" size="sm" @click="startNewChat" class="flex-1 justify-start gap-2 text-xs font-semibold">
+                        <Plus class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>Obrolan Baru</span>
+                    </Button>
+                    <button
+                        type="button"
+                        @click="mobileDrawerOpen = false"
+                        class="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+                        aria-label="Tutup riwayat obrolan"
                     >
-                        <div v-if="msg.attachedMediaUrl" class="mb-2 overflow-hidden rounded-lg border bg-white p-1">
-                            <img :src="msg.attachedMediaUrl" alt="Lampiran gambar" class="max-h-36 w-auto rounded object-cover" />
-                        </div>
-                        {{ msg.content }}
-                    </div>
-
-                    <div
-                        v-for="proposal in msg.proposals ?? []"
-                        :key="proposal.id"
-                        class="w-full max-w-2xl space-y-3 rounded-xl border bg-background p-4 shadow-sm"
-                    >
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <span class="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-primary">
-                                    {{ proposal.module }}
-                                </span>
-                                <h3 class="mt-1 text-sm font-bold">{{ proposal.action_label }}</h3>
-                            </div>
-                            <span
-                                v-if="proposal.status === 'applied'"
-                                class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
-                            >
-                                <CheckCircle2 class="h-3.5 w-3.5" /> Diterapkan
-                            </span>
-                            <span
-                                v-else-if="proposal.status === 'discarded'"
-                                class="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground"
-                            >
-                                Dibatalkan
-                            </span>
-                        </div>
-
-                        <p class="text-xs text-muted-foreground">{{ proposal.summary }}</p>
-
-                        <div class="grid gap-3 md:grid-cols-2">
-                            <div class="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs">
-                                <p class="font-semibold uppercase tracking-wider text-muted-foreground">Sebelum</p>
-                                <div v-for="(val, key) in proposal.before" :key="key">
-                                    <span class="font-medium">{{ key }}:</span> {{ val }}
-                                </div>
-                            </div>
-                            <div class="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
-                                <p class="font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Sesudah</p>
-                                <div v-for="(val, key) in proposal.after" :key="key">
-                                    <span class="font-medium">{{ key }}:</span> {{ val }}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div
-                            v-for="(warn, wIdx) in proposal.warnings"
-                            :key="wIdx"
-                            class="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200"
-                        >
-                            <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span>{{ warn }}</span>
-                        </div>
-
-                        <div v-if="proposal.status === 'pending'" class="flex flex-wrap items-center justify-end gap-2 pt-1">
-                            <Button type="button" variant="outline" size="sm" :disabled="proposal.applying" @click="discardProposal(proposal)">
-                                Batalkan
-                            </Button>
-                            <Button
-                                type="button"
-                                size="sm"
-                                class="bg-emerald-700 text-white hover:bg-emerald-800"
-                                :disabled="proposal.applying"
-                                @click="applyProposal(proposal)"
-                            >
-                                <LoaderCircle v-if="proposal.applying" class="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                {{ proposal.applying ? 'Menyimpan...' : 'Terapkan Perubahan' }}
-                            </Button>
-                        </div>
-
-                        <div
-                            v-else-if="proposal.status === 'applied'"
-                            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs"
-                        >
-                            <span class="font-medium text-emerald-800 dark:text-emerald-200">{{ proposal.result_message }}</span>
-                            <Link
-                                v-if="proposal.redirect_url"
-                                :href="proposal.redirect_url"
-                                class="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                            >
-                                <span>Buka Halaman Terkait</span>
-                                <ExternalLink class="h-3.5 w-3.5" />
-                            </Link>
-                        </div>
-                    </div>
-                </div>
-
-                <div v-if="sending" class="flex items-center gap-2 text-xs text-muted-foreground">
-                    <LoaderCircle class="h-4 w-4 animate-spin" />
-                    <span>Asisten sedang memeriksa data dan menyusun pratinjau...</span>
-                </div>
-            </div>
-
-            <div v-if="errorBanner" class="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-destructive">
-                {{ errorBanner }}
-            </div>
-
-            <form @submit.prevent="sendMessage" class="space-y-2 rounded-xl border bg-card p-3 shadow-sm">
-                <div v-if="attachedMediaUrl" class="flex items-center gap-3 rounded-lg border bg-background p-2">
-                    <img :src="attachedMediaUrl" alt="Lampiran siap dikirim" class="h-12 w-12 rounded object-cover" />
-                    <span class="flex-1 truncate text-xs text-muted-foreground">Gambar terunggah: {{ attachedMediaUrl }}</span>
-                    <button type="button" @click="attachedMediaUrl = null" class="rounded p-1 hover:bg-muted" aria-label="Hapus lampiran">
                         <X class="h-4 w-4" />
                     </button>
                 </div>
 
-                <textarea
-                    v-model="inputMessage"
-                    rows="2"
-                    :disabled="!aiReady || sending"
-                    @keydown="onComposerKeydown"
-                    placeholder="Tulis instruksi Anda di sini (contoh: Rapikan teks pengumuman ini jadi draf berita...)"
-                    class="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                />
+                <div class="flex-1 overflow-y-auto px-2 py-3">
+                    <p class="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground dark:text-zinc-400">
+                        Riwayat Percakapan
+                    </p>
 
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                        v-if="hasPerm('manage_posts') || hasPerm('manage_pages')"
-                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-accent"
-                    >
-                        <LoaderCircle v-if="uploadingMedia" class="h-3.5 w-3.5 animate-spin" />
-                        <ImagePlus v-else class="h-3.5 w-3.5" />
-                        <span>{{ uploadingMedia ? 'Mengunggah...' : 'Lampirkan Foto' }}</span>
-                        <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            class="hidden"
-                            :disabled="uploadingMedia || !aiReady"
-                            @change="uploadAttachment"
-                        />
-                    </label>
-                    <span v-else />
+                    <div v-if="threadList.length === 0" class="px-2 py-4 text-xs text-muted-foreground dark:text-zinc-400">
+                        Belum ada percakapan tersimpan.
+                    </div>
 
-                    <Button type="submit" :disabled="!aiReady || sending || !inputMessage.trim()">
-                        <LoaderCircle v-if="sending" class="mr-1.5 h-4 w-4 animate-spin" />
-                        <Send v-else class="mr-1.5 h-4 w-4" />
-                        <span>{{ sending ? 'Memproses...' : 'Kirim Instruksi' }}</span>
-                    </Button>
+                    <div v-else class="space-y-1">
+                        <div
+                            v-for="item in threadList"
+                            :key="item.id"
+                            class="group flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs transition"
+                            :class="
+                                item.id === currentThreadId
+                                    ? 'bg-secondary font-semibold text-foreground ring-1 ring-border dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700'
+                                    : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+                            "
+                        >
+                            <button
+                                type="button"
+                                @click="selectThread(item.id)"
+                                class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                                <MessageSquare class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                                <div class="min-w-0 flex-1">
+                                    <p class="truncate">{{ item.title }}</p>
+                                    <p class="text-[10px] opacity-70">{{ item.updated_label }}</p>
+                                </div>
+                            </button>
+                            <button
+                                type="button"
+                                @click.stop="deleteThread(item.id)"
+                                class="rounded p-1 opacity-70 transition hover:bg-destructive/10 hover:text-destructive md:opacity-0 md:group-hover:opacity-100"
+                                title="Hapus percakapan"
+                                aria-label="Hapus percakapan"
+                            >
+                                <Trash2 class="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    </div>
                 </div>
-            </form>
+            </aside>
+
+            <!-- Main Chat Area -->
+            <div class="flex min-w-0 flex-1 flex-col">
+                <!-- Minimalist Sub-Header (no redundant page title/profile) -->
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-card/60 px-3 py-2.5 md:px-5">
+                    <div class="flex min-w-0 items-center gap-2">
+                        <button
+                            type="button"
+                            @click="toggleHistoryPanel"
+                            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                            title="Tampilkan / Sembunyikan Riwayat"
+                        >
+                            <History class="h-3.5 w-3.5" />
+                            <span class="hidden sm:inline">Riwayat</span>
+                        </button>
+                        <span class="truncate text-xs font-medium text-muted-foreground">
+                            {{ activeThreadTitle }}
+                        </span>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <Link
+                            v-if="providerModel && isSuperadmin"
+                            href="/admin/pengaturan#asisten-ai"
+                            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground transition hover:border-foreground/30 hover:text-foreground"
+                            title="Ubah model / API Key di Pengaturan Situs"
+                        >
+                            <ShieldCheck class="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span class="max-w-[125px] truncate sm:max-w-xs">{{ providerModel }}</span>
+                        </Link>
+                        <div
+                            v-else-if="providerModel"
+                            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground"
+                        >
+                            <ShieldCheck class="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span class="max-w-[125px] truncate sm:max-w-xs">{{ providerModel }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AI Disabled Warning -->
+                <div
+                    v-if="!aiReady"
+                    class="mx-4 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 md:mx-6"
+                >
+                    <div class="space-y-0.5">
+                        <p class="font-semibold">Asisten Konten AI belum diaktifkan</p>
+                        <p class="opacity-90">
+                            {{
+                                isSuperadmin
+                                    ? 'Masukkan Base URL, Model, dan API Key di menu Pengaturan Situs untuk mulai memakai asisten.'
+                                    : 'Minta Superadmin untuk mengaktifkan dan memasang API Key AI di menu Pengaturan Situs.'
+                            }}
+                        </p>
+                    </div>
+                    <Link
+                        v-if="isSuperadmin"
+                        href="/admin/pengaturan#asisten-ai"
+                        class="inline-flex items-center rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                    >
+                        Atur API Key AI
+                    </Link>
+                </div>
+
+                <!-- Scrollable Messages List -->
+                <div ref="chatScrollRef" class="flex-1 overflow-y-auto px-3 py-5 md:px-6">
+                    <div class="mx-auto flex w-full max-w-3xl flex-col gap-5">
+                        <!-- Access Modules & Quick Prompts -->
+                        <div v-if="messages.length <= 1 && aiReady" class="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-xs">
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                <span class="font-semibold text-foreground">Hak Akses Anda:</span>
+                                <span v-for="mod in allowedModules" :key="mod" class="rounded-md border border-border bg-background px-2 py-0.5">
+                                    {{ mod }}
+                                </span>
+                            </div>
+                            <div v-if="starterPrompts.length > 0" class="flex flex-wrap gap-2">
+                                <button
+                                    v-for="item in starterPrompts"
+                                    :key="item.label"
+                                    type="button"
+                                    @click="useStarterPrompt(item.text)"
+                                    class="rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted"
+                                >
+                                    {{ item.label }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Messages -->
+                        <div
+                            v-for="msg in messages"
+                            :key="msg.id"
+                            class="flex flex-col gap-2.5"
+                            :class="msg.role === 'user' ? 'items-end' : 'items-start'"
+                        >
+                            <div
+                                class="flex max-w-[92%] items-start gap-3 sm:max-w-[85%]"
+                                :class="msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'"
+                            >
+                                <!-- AI Avatar on left -->
+                                <div
+                                    v-if="msg.role === 'assistant'"
+                                    class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-600/25 bg-emerald-600/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300"
+                                >
+                                    <Sparkles class="h-4 w-4" />
+                                </div>
+
+                                <!-- Message Bubble -->
+                                <div
+                                    class="rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap"
+                                    :class="
+                                        msg.role === 'user'
+                                            ? 'rounded-tr-sm bg-primary text-primary-foreground shadow-xs'
+                                            : 'rounded-tl-sm border border-border bg-card text-card-foreground shadow-xs'
+                                    "
+                                >
+                                    <div v-if="msg.attachedMediaUrl" class="mb-2 overflow-hidden rounded-lg border border-border/50 bg-background p-1">
+                                        <img :src="msg.attachedMediaUrl" alt="Lampiran gambar" class="max-h-40 w-auto rounded object-cover" />
+                                    </div>
+                                    <template v-for="(token, idx) in parseInlineTokens(msg.content)" :key="idx">
+                                        <strong v-if="token.type === 'bold'" class="font-semibold">{{ token.text }}</strong>
+                                        <code
+                                            v-else-if="token.type === 'code'"
+                                            class="rounded bg-muted px-1 py-0.5 font-mono text-[12px]"
+                                        >
+                                            {{ token.text }}
+                                        </code>
+                                        <template v-else>{{ token.text }}</template>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Preview Proposal Cards -->
+                            <div
+                                v-for="proposal in msg.proposals ?? []"
+                                :key="proposal.id"
+                                class="ml-0 w-full max-w-2xl space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:ml-11"
+                            >
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <span class="rounded bg-secondary px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-secondary-foreground dark:bg-zinc-800 dark:text-zinc-200">
+                                            {{ proposal.module }}
+                                        </span>
+                                        <h3 class="mt-1 text-sm font-bold text-foreground">{{ proposal.action_label }}</h3>
+                                    </div>
+                                    <span
+                                        v-if="proposal.status === 'applied'"
+                                        class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                                    >
+                                        <CheckCircle2 class="h-3.5 w-3.5" /> Diterapkan
+                                    </span>
+                                    <span
+                                        v-else-if="proposal.status === 'discarded'"
+                                        class="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground"
+                                    >
+                                        Dibatalkan
+                                    </span>
+                                    <span
+                                        v-else-if="proposal.status === 'expired'"
+                                        class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs text-amber-800 dark:text-amber-300"
+                                    >
+                                        Kedaluwarsa (>15 menit)
+                                    </span>
+                                </div>
+
+                                <p class="text-xs text-muted-foreground">{{ proposal.summary }}</p>
+
+                                <div class="grid gap-3 md:grid-cols-2">
+                                    <div class="space-y-1 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+                                        <p class="font-semibold uppercase tracking-wider text-muted-foreground">Sebelum</p>
+                                        <div v-for="(val, key) in proposal.before" :key="key">
+                                            <span class="font-medium">{{ key }}:</span> {{ val }}
+                                        </div>
+                                    </div>
+                                    <div class="space-y-1 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+                                        <p class="font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Sesudah</p>
+                                        <div v-for="(val, key) in proposal.after" :key="key">
+                                            <span class="font-medium">{{ key }}:</span> {{ val }}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div
+                                    v-for="(warn, wIdx) in proposal.warnings"
+                                    :key="wIdx"
+                                    class="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200"
+                                >
+                                    <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                    <span>{{ warn }}</span>
+                                </div>
+
+                                <div v-if="proposal.status === 'pending'" class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                    <Button type="button" variant="outline" size="sm" :disabled="proposal.applying" @click="discardProposal(proposal)">
+                                        Batalkan
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        class="bg-emerald-700 text-white hover:bg-emerald-800"
+                                        :disabled="proposal.applying"
+                                        @click="applyProposal(proposal)"
+                                    >
+                                        <LoaderCircle v-if="proposal.applying" class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                        {{ proposal.applying ? 'Menyimpan...' : 'Terapkan Perubahan' }}
+                                    </Button>
+                                </div>
+
+                                <div
+                                    v-else-if="proposal.status === 'applied'"
+                                    class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs"
+                                >
+                                    <span class="font-medium text-emerald-800 dark:text-emerald-200">{{ proposal.result_message }}</span>
+                                    <Link
+                                        v-if="proposal.redirect_url"
+                                        :href="proposal.redirect_url"
+                                        class="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+                                    >
+                                        <span>Buka Halaman Terkait</span>
+                                        <ExternalLink class="h-3.5 w-3.5" />
+                                    </Link>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3-Dot Typing Indicator while AI processes -->
+                        <div v-if="sending" class="flex items-start gap-3">
+                            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-600/25 bg-emerald-600/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300">
+                                <Sparkles class="h-4 w-4" />
+                            </div>
+                            <div class="flex items-center gap-1.5 rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3.5 shadow-xs">
+                                <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.3s]" />
+                                <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.15s]" />
+                                <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70" />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Input Composer -->
+                <div class="border-t border-border/80 bg-card/60 px-3 py-3 md:px-6">
+                    <div class="mx-auto w-full max-w-3xl space-y-2">
+                        <div v-if="errorBanner" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
+                            {{ errorBanner }}
+                        </div>
+
+                        <form @submit.prevent="sendMessage" class="rounded-2xl border border-border bg-background p-2.5 shadow-xs focus-within:ring-2 focus-within:ring-ring/30">
+                            <div v-if="attachedMediaUrl" class="mb-2 flex items-center gap-3 rounded-xl border border-border bg-muted/40 p-2">
+                                <img :src="attachedMediaUrl" alt="Lampiran siap dikirim" class="h-11 w-11 rounded object-cover" />
+                                <span class="flex-1 truncate text-xs text-muted-foreground">Gambar terunggah: {{ attachedMediaUrl }}</span>
+                                <button type="button" @click="attachedMediaUrl = null" class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Hapus lampiran">
+                                    <X class="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            <textarea
+                                ref="textareaRef"
+                                v-model="inputMessage"
+                                rows="1"
+                                :disabled="!aiReady || sending"
+                                @input="autoResizeTextarea"
+                                @keydown="onComposerKeydown"
+                                placeholder="Tulis instruksi untuk Asisten Konten AI (Enter kirim, Shift+Enter baris baru)..."
+                                class="max-h-40 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+                            />
+
+                            <div class="mt-1.5 flex items-center justify-between gap-2 pt-1">
+                                <label
+                                    v-if="hasPerm('manage_posts') || hasPerm('manage_pages')"
+                                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
+                                >
+                                    <LoaderCircle v-if="uploadingMedia" class="h-3.5 w-3.5 animate-spin" />
+                                    <ImagePlus v-else class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                    <span>{{ uploadingMedia ? 'Mengunggah...' : 'Lampirkan Foto' }}</span>
+                                    <input
+                                        type="file"
+                                        accept="image/jpeg,image/png,image/webp"
+                                        class="hidden"
+                                        :disabled="uploadingMedia || !aiReady"
+                                        @change="uploadAttachment"
+                                    />
+                                </label>
+                                <span v-else />
+
+                                <button
+                                    type="submit"
+                                    :disabled="!aiReady || sending || !inputMessage.trim()"
+                                    class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                                    title="Kirim instruksi"
+                                    aria-label="Kirim instruksi"
+                                >
+                                    <ArrowUp class="h-4 w-4" />
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>
