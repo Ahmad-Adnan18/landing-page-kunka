@@ -100,6 +100,7 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
 
         Route::middleware('permission:manage_posts')->group(function () {
             Route::get('/berita', [PostController::class, 'index'])->name('posts.index');
+            Route::post('/berita/impor-docx', [PostController::class, 'importDocx'])->name('posts.import-docx');
             Route::get('/berita/buat', [PostController::class, 'create'])->name('posts.create');
             Route::post('/berita', [PostController::class, 'store'])->name('posts.store');
             Route::get('/berita/{post}/edit', [PostController::class, 'edit'])->name('posts.edit');

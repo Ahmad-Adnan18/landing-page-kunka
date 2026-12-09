@@ -87,6 +87,8 @@ class McpGuideController extends Controller
                 'registration_url' => "{$origin}/oauth/register",
                 'authorization_url' => "{$origin}/oauth/authorize",
                 'token_url' => "{$origin}/oauth/token",
+                'import_docx_url' => "{$origin}/mcp/kunka/import-docx",
+                'upload_media_url' => "{$origin}/mcp/kunka/upload-media",
                 'rate_limit_mcp' => '60 permintaan / menit',
                 'rate_limit_register' => '20 permintaan / menit',
                 'proposal_ttl_minutes' => 15,

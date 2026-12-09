@@ -20,6 +20,7 @@ use App\Services\HtmlSanitizerService;
 use App\Services\PublicSiteService;
 use App\Support\AdminPermissions;
 use App\Support\ValidationRules;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -56,6 +57,7 @@ class AssistantToolRegistry
             'list_programs_and_schedules' => [AdminPermissions::MANAGE_PROGRAMS],
             'list_psb_and_faqs' => [AdminPermissions::MANAGE_PSB],
             'propose_create_post_draft' => [AdminPermissions::MANAGE_POSTS],
+            'propose_batch_post_drafts' => [AdminPermissions::MANAGE_POSTS],
             'propose_update_post_draft' => [AdminPermissions::MANAGE_POSTS],
             'propose_upsert_video' => [AdminPermissions::MANAGE_VIDEOS],
             'propose_upsert_program' => [AdminPermissions::MANAGE_PROGRAMS],
@@ -123,6 +125,7 @@ class AssistantToolRegistry
             'list_programs_and_schedules' => ['kind' => 'read', 'output' => $this->readProgramsAndSchedules()],
             'list_psb_and_faqs' => ['kind' => 'read', 'output' => $this->readPsbAndFaqs()],
             'propose_create_post_draft' => $this->buildCreatePostProposal($args),
+            'propose_batch_post_drafts' => $this->buildBatchCreatePostsProposal($args),
             'propose_update_post_draft' => $this->buildUpdatePostProposal($args),
             'propose_upsert_video' => $this->buildUpsertVideoProposal($args),
             'propose_upsert_program' => $this->buildUpsertProgramProposal($args),
@@ -152,6 +155,7 @@ class AssistantToolRegistry
 
         return match ($tool) {
             'propose_create_post_draft' => $this->commitCreatePost($user, $payload),
+            'propose_batch_post_drafts' => $this->commitBatchCreatePosts($user, $payload),
             'propose_update_post_draft' => $this->commitUpdatePost($payload),
             'propose_upsert_video' => $this->commitUpsertVideo($payload),
             'propose_upsert_program' => $this->commitUpsertProgram($payload),
@@ -201,28 +205,45 @@ class AssistantToolRegistry
      */
     private function readPosts(array $args): array
     {
+        $postId = isset($args['post_id']) && (int) $args['post_id'] > 0 ? (int) $args['post_id'] : null;
+        $includeBody = (bool) ($args['include_body'] ?? ($postId !== null));
         $status = in_array($args['status'] ?? '', [Post::STATUS_DRAFT, Post::STATUS_PUBLISHED], true)
             ? (string) $args['status']
             : null;
         $search = trim((string) ($args['search'] ?? ''));
 
+        $limit = $postId !== null ? 1 : ($includeBody ? 5 : 20);
+        $columns = ['id', 'title', 'slug', 'category', 'status', 'is_featured', 'excerpt', 'cover', 'published_at'];
+        if ($includeBody) {
+            $columns[] = 'body';
+        }
+
         $posts = Post::query()
+            ->when($postId !== null, fn ($q) => $q->where('id', $postId))
             ->when($status, fn ($q) => $q->where('status', $status))
             ->when($search !== '', fn ($q) => $q->where('title', 'like', "%{$search}%"))
             ->latest('id')
-            ->take(20)
-            ->get(['id', 'title', 'slug', 'category', 'status', 'is_featured', 'excerpt', 'cover', 'published_at'])
-            ->map(fn (Post $post) => [
-                'id' => $post->id,
-                'title' => $post->title,
-                'slug' => $post->slug,
-                'category' => $post->category,
-                'status' => $post->status,
-                'is_featured' => $post->is_featured,
-                'excerpt' => $post->excerpt,
-                'cover' => $post->cover,
-                'published_at' => $post->published_at?->format('Y-m-d'),
-            ])
+            ->take($limit)
+            ->get($columns)
+            ->map(function (Post $post) use ($includeBody): array {
+                $row = [
+                    'id' => $post->id,
+                    'title' => $post->title,
+                    'slug' => $post->slug,
+                    'category' => $post->category,
+                    'status' => $post->status,
+                    'is_featured' => $post->is_featured,
+                    'excerpt' => $post->excerpt,
+                    'cover' => $post->cover,
+                    'published_at' => $post->published_at?->format('Y-m-d'),
+                ];
+
+                if ($includeBody) {
+                    $row['body_html'] = $post->body;
+                }
+
+                return $row;
+            })
             ->all();
 
         return ['posts' => $posts, 'categories' => Post::CATEGORIES];
@@ -334,6 +355,128 @@ class AssistantToolRegistry
             ],
             warnings: ['Berita akan disimpan sebagai Draf. Anda bisa meninjau dan menekan Terbitkan di editor Berita.'],
             payload: $payload,
+        );
+    }
+
+    /**
+     * Validate up to 20 draft articles and return one consolidated confirmation proposal.
+     *
+     * @param  array<string, mixed>  $args
+     * @return array{kind: 'proposal'|'error', output: array<string, mixed>, proposal?: array<string, mixed>}
+     */
+    public function buildBatchCreatePostsProposal(array $args): array
+    {
+        $validator = Validator::make(
+            $args,
+            [
+                'articles' => ['required', 'array', 'min:1', 'max:20'],
+                'articles.*.title' => ['required', 'string', 'max:150'],
+                'articles.*.category' => ['required', Rule::in(array_keys(Post::CATEGORIES))],
+                'articles.*.excerpt' => ['nullable', 'string', 'max:400'],
+                'articles.*.body_html' => ['required', 'string', 'max:30000'],
+                'articles.*.cover_url' => ['nullable', 'string', 'max:500'],
+                'skip_duplicates' => ['nullable', 'boolean'],
+            ],
+            ValidationRules::messages(),
+            ValidationRules::attributes(),
+        );
+
+        if ($validator->fails()) {
+            return ['kind' => 'error', 'output' => ['error' => $validator->errors()->first()]];
+        }
+
+        $data = $validator->validated();
+        $skipDuplicates = array_key_exists('skip_duplicates', $data) ? (bool) $data['skip_duplicates'] : true;
+
+        $existingTitles = Post::query()
+            ->pluck('title')
+            ->map(fn (string $t) => mb_strtolower(trim($t)))
+            ->all();
+        $existingSlugs = Post::query()->pluck('slug')->all();
+
+        $seenTitles = array_flip($existingTitles);
+        $seenSlugs = array_flip($existingSlugs);
+
+        $readyArticles = [];
+        $skippedTitles = [];
+
+        foreach ($data['articles'] as $idx => $rawArticle) {
+            $title = trim((string) $rawArticle['title']);
+            $normalizedTitle = mb_strtolower($title);
+            $baseSlug = Str::slug($title) ?: 'berita';
+
+            if ($skipDuplicates && (isset($seenTitles[$normalizedTitle]) || isset($seenSlugs[$baseSlug]))) {
+                $skippedTitles[] = $title;
+
+                continue;
+            }
+
+            $coverUrl = isset($rawArticle['cover_url']) ? trim((string) $rawArticle['cover_url']) : '';
+            $cover = $this->resolveExistingStorageUrl($coverUrl);
+            if ($coverUrl !== '' && $cover === null) {
+                $itemNumber = $idx + 1;
+
+                return [
+                    'kind' => 'error',
+                    'output' => ['error' => "Artikel ke-{$itemNumber} (\"{$title}\") memakai cover_url yang tidak ditemukan di galeri server."],
+                ];
+            }
+
+            $cleanBody = $this->sanitizer->clean($this->ensureHtmlParagraphs((string) $rawArticle['body_html']));
+            $excerpt = trim((string) ($rawArticle['excerpt'] ?? '')) ?: Str::limit(trim(preg_replace('/\s+/', ' ', strip_tags($cleanBody)) ?: ''), 180);
+
+            $seenTitles[$normalizedTitle] = true;
+            $seenSlugs[$baseSlug] = true;
+
+            $readyArticles[] = [
+                'title' => $title,
+                'category' => (string) $rawArticle['category'],
+                'excerpt' => $excerpt,
+                'body' => $cleanBody,
+                'cover' => $cover,
+                'is_featured' => false,
+                'status' => Post::STATUS_DRAFT,
+            ];
+        }
+
+        if (count($readyArticles) === 0) {
+            return [
+                'kind' => 'error',
+                'output' => ['error' => 'Semua artikel dalam batch dilewati karena judul atau slug sudah ada di website.'],
+            ];
+        }
+
+        $afterSummary = [
+            'Jumlah Draf Baru' => count($readyArticles).' artikel (semua berstatus Draf)',
+        ];
+        foreach (array_slice($readyArticles, 0, 10) as $i => $article) {
+            $num = $i + 1;
+            $coverNote = $article['cover'] ? ' + Foto' : '';
+            $afterSummary["Artikel {$num}"] = $article['title'].' ('.Post::CATEGORIES[$article['category']].$coverNote.')';
+        }
+        if (count($readyArticles) > 10) {
+            $afterSummary['Lainnya'] = '+'.(count($readyArticles) - 10).' artikel lagi';
+        }
+
+        $warnings = ['Semua artikel akan disimpan sebagai Draf. Admin tetap meninjau & menekan Terbitkan di menu Berita.'];
+        if (count($skippedTitles) > 0) {
+            $warnings[] = count($skippedTitles).' artikel dilewati karena duplikat: '.implode(', ', array_slice($skippedTitles, 0, 5));
+        }
+
+        return $this->makeProposal(
+            tool: 'propose_batch_post_drafts',
+            permission: AdminPermissions::MANAGE_POSTS,
+            module: 'Berita & Pengumuman',
+            actionLabel: 'Impor Batch '.count($readyArticles).' Draf Berita',
+            summary: 'Menyiapkan '.count($readyArticles).' draf berita baru sekaligus'.(count($skippedTitles) > 0 ? ' ('.count($skippedTitles).' duplikat dilewati)' : '').'.',
+            before: ['Status' => 'Belum ada draf baru dibuat untuk batch ini'],
+            after: $afterSummary,
+            warnings: $warnings,
+            payload: [
+                'articles' => $readyArticles,
+                'skip_duplicates' => $skipDuplicates,
+                'skipped_titles' => $skippedTitles,
+            ],
         );
     }
 
@@ -909,6 +1052,55 @@ class AssistantToolRegistry
      * @param  array<string, mixed>  $payload
      * @return array{message: string, redirect_url: string}
      */
+    private function commitBatchCreatePosts(User $user, array $payload): array
+    {
+        $articles = is_array($payload['articles'] ?? null) ? $payload['articles'] : [];
+        $skipDuplicates = (bool) ($payload['skip_duplicates'] ?? true);
+
+        $createdCount = 0;
+        $skippedCount = count($payload['skipped_titles'] ?? []);
+
+        DB::transaction(function () use ($user, $articles, $skipDuplicates, &$createdCount, &$skippedCount): void {
+            foreach ($articles as $article) {
+                $title = trim((string) ($article['title'] ?? ''));
+                if ($title === '') {
+                    continue;
+                }
+
+                if ($skipDuplicates) {
+                    $baseSlug = Str::slug($title) ?: 'berita';
+                    $exists = Post::query()
+                        ->whereRaw('LOWER(TRIM(title)) = ?', [mb_strtolower($title)])
+                        ->orWhere('slug', $baseSlug)
+                        ->exists();
+
+                    if ($exists) {
+                        $skippedCount++;
+
+                        continue;
+                    }
+                }
+
+                $this->postService->createPost($user, $article);
+                $createdCount++;
+            }
+        });
+
+        $msg = "{$createdCount} draf berita berhasil disimpan.";
+        if ($skippedCount > 0) {
+            $msg .= " ({$skippedCount} artikel dilewati karena duplikat.)";
+        }
+
+        return [
+            'message' => $msg,
+            'redirect_url' => route('admin.posts.index', ['status' => Post::STATUS_DRAFT], false),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{message: string, redirect_url: string}
+     */
     private function commitUpdatePost(array $payload): array
     {
         $post = Post::query()->findOrFail((int) ($payload['post_id'] ?? 0));
@@ -1180,10 +1372,12 @@ class AssistantToolRegistry
                 'type' => 'function',
                 'function' => [
                     'name' => 'list_posts',
-                    'description' => 'Melihat daftar berita dan pengumuman terbaru beserta ID, judul, kategori, dan status (draft/published).',
+                    'description' => 'Melihat daftar berita dan pengumuman terbaru beserta ID, judul, kategori, status, dan opsional isi HTML lengkap (body_html) untuk keperluan perapian artikel.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
+                            'post_id' => ['type' => 'integer', 'description' => 'Opsional. ID spesifik berita jika ingin membaca isi HTML lengkapnya (otomatis menyertakan body_html).'],
+                            'include_body' => ['type' => 'boolean', 'description' => 'Opsional (default false, atau true jika post_id diisi). Sertakan isi HTML lengkap (body_html) hingga 5 artikel.'],
                             'status' => ['type' => 'string', 'enum' => ['draft', 'published']],
                             'search' => ['type' => 'string'],
                         ],
@@ -1229,6 +1423,34 @@ class AssistantToolRegistry
                             'cover_url' => ['type' => 'string', 'description' => 'Opsional. URL /storage/... yang persis ada dari hasil list_media atau lampiran user.'],
                         ],
                         'required' => ['title', 'category', 'body_html'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'propose_batch_post_drafts',
+                    'description' => 'Mengusulkan pembuatan 1 sampai 20 draf berita sekaligus dalam satu persetujuan dengan pengecekan anti-duplikasi.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'articles' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'title' => ['type' => 'string', 'description' => 'Judul artikel berita, maksimal 150 karakter.'],
+                                        'category' => ['type' => 'string', 'enum' => ['umum', 'wali_santri', 'alumni']],
+                                        'excerpt' => ['type' => 'string', 'description' => 'Opsional. Ringkasan 1-2 kalimat, maksimal 400 karakter.'],
+                                        'body_html' => ['type' => 'string', 'description' => 'Isi berita dalam HTML bersih (<p>, <h2>, <ul>, <li>, <strong>, <img>).'],
+                                        'cover_url' => ['type' => 'string', 'description' => 'Opsional. URL /storage/... yang sudah ada di server atau hasil upload media.'],
+                                    ],
+                                    'required' => ['title', 'category', 'body_html'],
+                                ],
+                            ],
+                            'skip_duplicates' => ['type' => 'boolean', 'description' => 'Opsional (default true). Lewati artikel jika judul atau slug sudah ada di website.'],
+                        ],
+                        'required' => ['articles'],
                     ],
                 ],
             ],

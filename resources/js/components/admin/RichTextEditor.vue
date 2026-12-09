@@ -3,8 +3,8 @@ import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import StarterKit from '@tiptap/starter-kit';
 import { EditorContent, useEditor } from '@tiptap/vue-3';
-import { Bold, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, LoaderCircle, Quote, Unlink } from 'lucide-vue-next';
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { Bold, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, LoaderCircle, Maximize2, Minimize2, Quote, Unlink } from 'lucide-vue-next';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps<{
     modelValue: string;
@@ -17,6 +17,7 @@ const emit = defineEmits<{
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploadingImage = ref(false);
 const uploadError = ref('');
+const isFullscreen = ref(false);
 
 const editor = useEditor({
     content: props.modelValue || '',
@@ -56,7 +57,32 @@ watch(
     },
 );
 
+const toggleFullscreen = () => {
+    isFullscreen.value = !isFullscreen.value;
+    if (typeof document !== 'undefined') {
+        document.body.style.overflow = isFullscreen.value ? 'hidden' : '';
+    }
+    editor.value?.commands.focus();
+};
+
+const handleKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && isFullscreen.value) {
+        isFullscreen.value = false;
+        if (typeof document !== 'undefined') {
+            document.body.style.overflow = '';
+        }
+    }
+};
+
+onMounted(() => {
+    window.addEventListener('keydown', handleKeydown);
+});
+
 onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleKeydown);
+    if (typeof document !== 'undefined') {
+        document.body.style.overflow = '';
+    }
     editor.value?.destroy();
 });
 
@@ -116,96 +142,134 @@ const handleImageUpload = async (event: Event) => {
 </script>
 
 <template>
-    <div class="overflow-hidden rounded-lg border bg-background">
-        <div v-if="editor" class="flex flex-wrap items-center gap-1 border-b bg-muted/40 p-2">
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleBold().run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('bold') ? 'bg-accent text-primary' : '']"
-                title="Tebal"
+    <Teleport to="body" :disabled="!isFullscreen">
+        <div
+            :class="
+                isFullscreen
+                    ? 'fixed inset-0 z-[9999] flex flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+                    : 'flex flex-col rounded-lg border bg-background'
+            "
+        >
+            <div
+                v-if="editor"
+                :class="
+                    isFullscreen
+                        ? 'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2.5 shadow-xs md:px-6'
+                        : 'sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1 rounded-t-lg border-b bg-muted p-2'
+                "
             >
-                <Bold class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleItalic().run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('italic') ? 'bg-accent text-primary' : '']"
-                title="Miring"
-            >
-                <Italic class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('heading', { level: 2 }) ? 'bg-accent text-primary' : '']"
-                title="Subjudul H2"
-            >
-                <Heading2 class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleHeading({ level: 3 }).run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('heading', { level: 3 }) ? 'bg-accent text-primary' : '']"
-                title="Subjudul H3"
-            >
-                <Heading3 class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleBulletList().run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('bulletList') ? 'bg-accent text-primary' : '']"
-                title="Daftar poin"
-            >
-                <List class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleOrderedList().run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('orderedList') ? 'bg-accent text-primary' : '']"
-                title="Daftar bernomor"
-            >
-                <ListOrdered class="h-4 w-4" />
-            </button>
-            <button
-                type="button"
-                @click="editor.chain().focus().toggleBlockquote().run()"
-                :class="['rounded p-1.5 hover:bg-accent', editor.isActive('blockquote') ? 'bg-accent text-primary' : '']"
-                title="Kutipan"
-            >
-                <Quote class="h-4 w-4" />
-            </button>
-            <button type="button" @click="setLink" class="rounded p-1.5 hover:bg-accent" title="Tambah tautan">
-                <Link2 class="h-4 w-4" />
-            </button>
-            <button
-                v-if="editor.isActive('link')"
-                type="button"
-                @click="editor.chain().focus().unsetLink().run()"
-                class="rounded p-1.5 hover:bg-accent"
-                title="Hapus tautan"
-            >
-                <Unlink class="h-4 w-4" />
-            </button>
+            <div class="flex flex-wrap items-center gap-1">
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleBold().run()"
+                    :class="['rounded p-1.5 hover:bg-accent', editor.isActive('bold') ? 'bg-accent text-primary dark:text-[#F59A9D]' : '']"
+                    title="Tebal"
+                >
+                    <Bold class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleItalic().run()"
+                    :class="['rounded p-1.5 hover:bg-accent', editor.isActive('italic') ? 'bg-accent text-primary dark:text-[#F59A9D]' : '']"
+                    title="Miring"
+                >
+                    <Italic class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
+                    :class="[
+                        'rounded p-1.5 hover:bg-accent',
+                        editor.isActive('heading', { level: 2 }) ? 'bg-accent text-primary dark:text-[#F59A9D]' : '',
+                    ]"
+                    title="Subjudul H2"
+                >
+                    <Heading2 class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleHeading({ level: 3 }).run()"
+                    :class="[
+                        'rounded p-1.5 hover:bg-accent',
+                        editor.isActive('heading', { level: 3 }) ? 'bg-accent text-primary dark:text-[#F59A9D]' : '',
+                    ]"
+                    title="Subjudul H3"
+                >
+                    <Heading3 class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleBulletList().run()"
+                    :class="['rounded p-1.5 hover:bg-accent', editor.isActive('bulletList') ? 'bg-accent text-primary dark:text-[#F59A9D]' : '']"
+                    title="Daftar poin"
+                >
+                    <List class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleOrderedList().run()"
+                    :class="['rounded p-1.5 hover:bg-accent', editor.isActive('orderedList') ? 'bg-accent text-primary dark:text-[#F59A9D]' : '']"
+                    title="Daftar bernomor"
+                >
+                    <ListOrdered class="h-4 w-4" />
+                </button>
+                <button
+                    type="button"
+                    @click="editor.chain().focus().toggleBlockquote().run()"
+                    :class="['rounded p-1.5 hover:bg-accent', editor.isActive('blockquote') ? 'bg-accent text-primary dark:text-[#F59A9D]' : '']"
+                    title="Kutipan"
+                >
+                    <Quote class="h-4 w-4" />
+                </button>
+                <button type="button" @click="setLink" class="rounded p-1.5 hover:bg-accent" title="Tambah tautan">
+                    <Link2 class="h-4 w-4" />
+                </button>
+                <button
+                    v-if="editor.isActive('link')"
+                    type="button"
+                    @click="editor.chain().focus().unsetLink().run()"
+                    class="rounded p-1.5 hover:bg-accent"
+                    title="Hapus tautan"
+                >
+                    <Unlink class="h-4 w-4" />
+                </button>
 
-            <div class="mx-1 h-5 w-px bg-border" />
+                <div class="mx-1 h-5 w-px bg-border" />
+
+                <button
+                    type="button"
+                    @click="triggerImagePicker"
+                    :disabled="uploadingImage"
+                    class="inline-flex items-center gap-1.5 rounded bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50 dark:bg-primary/20 dark:text-[#F59A9D]"
+                >
+                    <LoaderCircle v-if="uploadingImage" class="h-3.5 w-3.5 animate-spin" />
+                    <ImagePlus v-else class="h-3.5 w-3.5" />
+                    <span>{{ uploadingImage ? 'Mengunggah...' : 'Sisipkan Gambar' }}</span>
+                </button>
+                <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" @change="handleImageUpload" />
+            </div>
 
             <button
                 type="button"
-                @click="triggerImagePicker"
-                :disabled="uploadingImage"
-                class="inline-flex items-center gap-1.5 rounded bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50 dark:bg-primary/20 dark:text-[#F59A9D]"
+                @click="toggleFullscreen"
+                :title="isFullscreen ? 'Keluar layar penuh (Esc)' : 'Edit layar penuh'"
+                class="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
             >
-                <LoaderCircle v-if="uploadingImage" class="h-3.5 w-3.5 animate-spin" />
-                <ImagePlus v-else class="h-3.5 w-3.5" />
-                <span>{{ uploadingImage ? 'Mengunggah...' : 'Sisipkan Gambar' }}</span>
+                <Minimize2 v-if="isFullscreen" class="h-3.5 w-3.5" />
+                <Maximize2 v-else class="h-3.5 w-3.5" />
+                <span>{{ isFullscreen ? 'Selesai' : 'Layar Penuh' }}</span>
             </button>
-            <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" @change="handleImageUpload" />
         </div>
 
-        <p v-if="uploadError" class="border-b bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:bg-red-950/60 dark:text-red-200">
+        <p v-if="uploadError" class="shrink-0 border-b bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:bg-red-950/60 dark:text-red-200">
             {{ uploadError }}
         </p>
 
-        <EditorContent :editor="editor" />
-    </div>
+        <div :class="isFullscreen ? 'flex-1 overflow-y-auto px-3 py-4 md:px-6' : 'max-h-[65vh] overflow-y-auto'">
+            <div :class="isFullscreen ? 'mx-auto min-h-full max-w-4xl rounded-xl border border-border bg-card shadow-xs' : ''">
+                <EditorContent :editor="editor" />
+            </div>
+        </div>
+        </div>
+    </Teleport>
 </template>

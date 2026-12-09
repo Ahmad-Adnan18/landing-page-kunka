@@ -46,6 +46,48 @@ class ImageService
     }
 
     /**
+     * Validate raw binary image bytes, re-encode pixels as sanitized WebP, and store on the public disk.
+     */
+    public function storeBinaryAsWebp(
+        string $binary,
+        string $directory = 'news-inline',
+        int $maxWidth = 1400,
+        int $quality = 82,
+    ): ?string {
+        if ($binary === '' || strlen($binary) > 12 * 1024 * 1024) {
+            return null;
+        }
+
+        $info = @getimagesizefromstring($binary);
+        if (! is_array($info) || ($info[0] ?? 0) < 1 || ($info[1] ?? 0) < 1) {
+            return null;
+        }
+
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (! in_array((string) ($info['mime'] ?? ''), $allowedMimes, true)) {
+            return null;
+        }
+
+        try {
+            $this->ensureSufficientMemory();
+
+            $image = $this->manager
+                ->decodeBinary($binary)
+                ->orient()
+                ->scaleDown(width: $maxWidth);
+
+            $encoded = $image->encodeUsingFormat(Format::WEBP, quality: $quality);
+
+            $filename = trim($directory, '/').'/'.Str::uuid().'.webp';
+            Storage::disk('public')->put($filename, $encoded->toString());
+
+            return $filename;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Store uploaded image scaled down to $maxWidth while keeping PNG transparency intact.
      */
     public function storeOptimizedImage(

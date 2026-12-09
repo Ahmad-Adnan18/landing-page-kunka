@@ -38,6 +38,8 @@ interface OAuthInfo {
     registration_url: string;
     authorization_url: string;
     token_url: string;
+    import_docx_url: string;
+    upload_media_url: string;
     rate_limit_mcp: string;
     rate_limit_register: string;
     proposal_ttl_minutes: number;
@@ -151,6 +153,8 @@ const fullDocsMarkdown = computed(() => {
         `- Dynamic Client Registration (DCR): POST ${props.oauthInfo.registration_url}`,
         `- Authorization Endpoint: GET/POST ${props.oauthInfo.authorization_url}`,
         `- Token Endpoint: POST ${props.oauthInfo.token_url}`,
+        `- Upload Batch .docx (Multipart Bearer OAuth): POST ${props.oauthInfo.import_docx_url} (field files[], category, skip_duplicates -> mengembalikan proposal_id untuk confirm_proposal)`,
+        `- Upload Gambar Tunggal (Multipart Bearer OAuth): POST ${props.oauthInfo.upload_media_url} (field image -> mengembalikan url /storage/...)`,
         `- Domain Callback Redirect yang Diizinkan: ${redirectDomains}`,
         `- Custom URI Schemes yang Diizinkan: ${customSchemes}`,
         `- Rate Limit: ${props.oauthInfo.rate_limit_mcp} (MCP), ${props.oauthInfo.rate_limit_register} (registrasi client OAuth)`,
@@ -179,7 +183,8 @@ const fullDocsMarkdown = computed(() => {
         `4. TAHAP PROPOSE (\`propose_*\`): Semua tool \`propose_*\` TIDAK langsung mengubah database. Output-nya hanya membuat kartu usulan berumur ${props.oauthInfo.proposal_ttl_minutes} menit dengan \`proposal_id\` (UUID).`,
         '5. KONFIRMASI MANUSIA DULU: Tampilkan ringkasan perubahan (Sebelum vs Sesudah) kepada pengguna secara jelas. Jangan langsung memanggil `confirm_proposal` sebelum pengguna menyetujui secara eksplisit.',
         '6. TAHAP APPLY (`confirm_proposal`): Setelah pengguna menyetujui, panggil `confirm_proposal` dengan `proposal_id` (hanya bisa dipakai sekali). Sampaikan pesan hasil dan `admin_path` yang dikembalikan.',
-        '7. BATASAN KEAMANAN: Berita baru dari MCP selalu berstatus `draft` (penerbitan dilakukan manual oleh admin di `/admin/berita`). Penghapusan data, perubahan target/nomor WA donasi, biaya/syarat PSB, foto carousel/pengasuh, serta manajemen akun pengguna/role sengaja diblokir dari MCP.',
+        '7. UNGGAH BATCH & FILE .DOCX: Untuk mengunggah 2-20 artikel teks sekaligus, panggil `propose_batch_post_drafts`. Untuk file `.docx` lokal yang berisi foto tertanam (lewat Antigravity/client lokal), kirim multipart `files[]` ke endpoint `import_docx_url` lalu konfirmasi `proposal_id`-nya dengan `confirm_proposal` (jangan pernah suruh LLM mengetik base64 foto ke argumen JSON).',
+        '8. BATASAN KEAMANAN: Berita baru dari MCP selalu berstatus `draft` (penerbitan dilakukan manual oleh admin di `/admin/berita`). Penghapusan data, perubahan target/nomor WA donasi, biaya/syarat PSB, foto carousel/pengasuh, serta manajemen akun pengguna/role sengaja diblokir dari MCP.',
         '',
         `## 4. Spesifikasi Lengkap Tools Akun Ini (${props.readTools.length} Baca, ${props.writeTools.length} Usulan & Konfirmasi)`,
         '### Tool Baca Data',

@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { Head, Link, router } from '@inertiajs/vue3';
-import { Pencil, Plus, Star, Trash2 } from 'lucide-vue-next';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { FileUp, Pencil, Plus, Star, Trash2, X } from 'lucide-vue-next';
 import { ref } from 'vue';
 
 interface PostRow {
@@ -49,6 +51,33 @@ const deletePost = (post: PostRow) => {
         router.delete(route('admin.posts.destroy', post.id), { preserveScroll: true });
     }
 };
+
+const importModalOpen = ref(false);
+const importForm = useForm({
+    files: [] as File[],
+    category: 'umum',
+    skip_duplicates: true,
+});
+
+const onDocxSelected = (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    importForm.files = Array.from(input.files ?? []);
+};
+
+const submitImportDocx = () => {
+    if (importForm.files.length === 0) {
+        return;
+    }
+
+    importForm.post(route('admin.posts.import-docx'), {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            importModalOpen.value = false;
+            importForm.reset('files');
+        },
+    });
+};
 </script>
 
 <template>
@@ -61,12 +90,82 @@ const deletePost = (post: PostRow) => {
                     <h1 class="text-2xl font-bold tracking-tight">Berita & Pengumuman</h1>
                     <p class="text-sm text-muted-foreground">Berita unggulan aktif: {{ featuredCount }} / 3.</p>
                 </div>
-                <Link
-                    :href="route('admin.posts.create')"
-                    class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
-                >
-                    <Plus class="h-4 w-4" /> Tulis Berita
-                </Link>
+                <div class="flex flex-wrap items-center gap-2">
+                    <Button type="button" variant="outline" @click="importModalOpen = true" class="gap-1.5">
+                        <FileUp class="h-4 w-4" /> Impor .docx
+                    </Button>
+                    <Link
+                        :href="route('admin.posts.create')"
+                        class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                    >
+                        <Plus class="h-4 w-4" /> Tulis Berita
+                    </Link>
+                </div>
+            </div>
+
+            <!-- Modal Impor Massal .docx -->
+            <div v-if="importModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                <div class="w-full max-w-lg space-y-4 rounded-2xl border border-border bg-card p-5 shadow-xl">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="text-base font-bold text-foreground">Impor Massal Artikel (.docx)</h2>
+                            <p class="text-xs text-muted-foreground">
+                                Pilih 1 sampai 20 file Word (.docx). Teks dan foto di dalam file otomatis diekstrak menjadi draf berita.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="importModalOpen = false"
+                            class="rounded-lg p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                            aria-label="Tutup"
+                        >
+                            <X class="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <form @submit.prevent="submitImportDocx" class="space-y-4">
+                        <div class="space-y-1.5">
+                            <Label for="docx_files">Pilih File .docx (Maks. 20 file, 10 MB/file)</Label>
+                            <input
+                                id="docx_files"
+                                type="file"
+                                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                multiple
+                                required
+                                @change="onDocxSelected"
+                                class="block w-full rounded-lg border border-input bg-background px-3 py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary-foreground"
+                            />
+                            <p v-if="importForm.files.length > 0" class="text-xs text-muted-foreground">
+                                {{ importForm.files.length }} file dipilih siap diimpor ke Draf.
+                            </p>
+                            <InputError :message="importForm.errors.files" />
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <Label for="docx_category">Kategori Bawaan</Label>
+                            <select
+                                id="docx_category"
+                                v-model="importForm.category"
+                                class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                            >
+                                <option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option>
+                            </select>
+                            <InputError :message="importForm.errors.category" />
+                        </div>
+
+                        <label class="flex items-center gap-2 text-xs text-foreground">
+                            <input v-model="importForm.skip_duplicates" type="checkbox" class="rounded border-input" />
+                            <span>Lewati otomatis jika judul/slug artikel sudah ada (anti-duplikat)</span>
+                        </label>
+
+                        <div class="flex justify-end gap-2 pt-2">
+                            <Button type="button" variant="outline" @click="importModalOpen = false">Batal</Button>
+                            <Button type="submit" :disabled="importForm.processing || importForm.files.length === 0">
+                                {{ importForm.processing ? 'Mengimpor...' : 'Impor ke Draf' }}
+                            </Button>
+                        </div>
+                    </form>
+                </div>
             </div>
 
             <form @submit.prevent="applyFilters" class="flex flex-wrap items-center gap-2">
