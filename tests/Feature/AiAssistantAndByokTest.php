@@ -8,6 +8,7 @@ use App\Models\Post;
 use App\Models\User;
 use App\Support\AdminPermissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
@@ -17,6 +18,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
+use ZipArchive;
 
 class AiAssistantAndByokTest extends TestCase
 {
@@ -540,5 +542,138 @@ class AiAssistantAndByokTest extends TestCase
             ->assertJsonCount(0, 'proposals');
 
         Http::assertSent(fn ($request) => ! isset($request->data()['tools']));
+    }
+
+    public function test_ai_assistant_accepts_docx_txt_and_md_attachments_and_rejects_pdf(): void
+    {
+        Storage::fake('public');
+
+        $ai = AiSetting::current();
+        $ai->fill([
+            'is_enabled' => true,
+            'provider_preset' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'model' => 'gpt-4o-mini',
+        ]);
+        $ai->setPlainApiKey('sk-live-test-key-4444');
+        $ai->save();
+
+        $editor = User::factory()->create(['is_active' => true]);
+        $editor->assignRole(Role::findOrCreate('editor', 'web'));
+        $editor->givePermissionTo([AdminPermissions::USE_AI_ASSISTANT, AdminPermissions::MANAGE_POSTS]);
+
+        // Reject unsupported .pdf cleanly.
+        $this->actingAs($editor)
+            ->postJson(route('admin.assistant.document.extract'), [
+                'document' => UploadedFile::fake()->create('brosur.pdf', 100, 'application/pdf'),
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false);
+
+        // Extract .md text cleanly.
+        $mdExtract = $this->actingAs($editor)
+            ->postJson(route('admin.assistant.document.extract'), [
+                'document' => UploadedFile::fake()->createWithContent('pengumuman.md', "# Jadwal Libur Semester\n\nSantri dipulangkan hari Jumat."),
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('title', 'Jadwal Libur Semester');
+
+        // Extract .docx + embedded PNG cover image cleanly.
+        $tmpFile = tempnam(sys_get_temp_dir(), 'ai_doc_');
+        $zip = new ZipArchive;
+        $zip->open($tmpFile, ZipArchive::OVERWRITE);
+        $img = imagecreatetruecolor(60, 40);
+        imagefill($img, 0, 0, imagecolorallocate($img, 155, 31, 35));
+        ob_start();
+        imagepng($img);
+        $pngBytes = (string) ob_get_clean();
+        imagedestroy($img);
+        $zip->addFromString('word/media/image1.png', $pngBytes);
+        $zip->addFromString('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>');
+        $zip->addFromString('word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Kegiatan Muhadharah</w:t></w:r></w:p><w:p><w:r><w:t>Latihan pidato tiga bahasa santri Kun Karima.</w:t></w:r></w:p><w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId1"/></w:drawing></w:r></w:p></w:body></w:document>');
+        $zip->close();
+        $docxBytes = (string) file_get_contents($tmpFile);
+        @unlink($tmpFile);
+
+        $docxExtract = $this->actingAs($editor)
+            ->postJson(route('admin.assistant.document.extract'), [
+                'document' => UploadedFile::fake()->createWithContent('muhadharah.docx', $docxBytes),
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('title', 'Kegiatan Muhadharah')
+            ->assertJsonPath('extracted_images_count', 1);
+
+        $coverUrl = (string) $docxExtract->json('cover_url');
+        $this->assertStringStartsWith('/storage/posts/', $coverUrl);
+
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response([
+                'choices' => [[
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Ringkasan dokumen '.((string) $mdExtract->json('title')).' sudah dibaca.',
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($editor)
+            ->postJson(route('admin.assistant.chat'), [
+                'message' => 'Tolong rangkum dan rapikan dokumen ini.',
+                'attached_document' => [
+                    'filename' => $docxExtract->json('filename'),
+                    'title' => $docxExtract->json('title'),
+                    'cover_url' => $coverUrl,
+                    'content' => $docxExtract->json('content'),
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        Http::assertSent(function ($request) use ($coverUrl): bool {
+            $messages = $request->data()['messages'] ?? [];
+            $last = end($messages);
+            $content = (string) ($last['content'] ?? '');
+
+            return str_contains($content, '[Lampiran dokumen dari admin: muhadharah.docx]')
+                && str_contains($content, $coverUrl)
+                && str_contains($content, 'Latihan pidato tiga bahasa');
+        });
+
+        // Multiple photos and multiple documents together are also forwarded in one turn.
+        $this->actingAs($editor)
+            ->postJson(route('admin.assistant.chat'), [
+                'message' => 'Gabungkan kedua lampiran dan kedua foto ini.',
+                'attached_media_urls' => ['/storage/posts/foto-1.webp', '/storage/posts/foto-2.webp'],
+                'attached_documents' => [
+                    [
+                        'filename' => $mdExtract->json('filename'),
+                        'title' => $mdExtract->json('title'),
+                        'cover_url' => null,
+                        'content' => $mdExtract->json('content'),
+                    ],
+                    [
+                        'filename' => $docxExtract->json('filename'),
+                        'title' => $docxExtract->json('title'),
+                        'cover_url' => $coverUrl,
+                        'content' => $docxExtract->json('content'),
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        Http::assertSent(function ($request): bool {
+            $messages = $request->data()['messages'] ?? [];
+            $last = end($messages);
+            $content = (string) ($last['content'] ?? '');
+
+            return str_contains($content, '/storage/posts/foto-1.webp')
+                && str_contains($content, '/storage/posts/foto-2.webp')
+                && str_contains($content, '[Lampiran dokumen 1 dari admin: pengumuman.md]')
+                && str_contains($content, '[Lampiran dokumen 2 dari admin: muhadharah.docx]');
+        });
     }
 }

@@ -7,6 +7,7 @@ use App\Models\AiChatMessage;
 use App\Models\AiChatThread;
 use App\Models\AiSetting;
 use App\Services\Ai\AssistantOrchestrator;
+use App\Services\Cms\DocxImportService;
 use App\Support\AdminPermissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -116,6 +117,18 @@ class AssistantController extends Controller
             'thread_id' => ['nullable', 'integer'],
             'message' => ['required', 'string', 'max:4000'],
             'attached_media_url' => ['nullable', 'string', 'max:500'],
+            'attached_media_urls' => ['nullable', 'array', 'max:10'],
+            'attached_media_urls.*' => ['string', 'max:500'],
+            'attached_document' => ['nullable', 'array'],
+            'attached_document.filename' => ['required_with:attached_document', 'string', 'max:150'],
+            'attached_document.title' => ['nullable', 'string', 'max:200'],
+            'attached_document.cover_url' => ['nullable', 'string', 'max:500'],
+            'attached_document.content' => ['required_with:attached_document', 'string', 'max:20000'],
+            'attached_documents' => ['nullable', 'array', 'max:5'],
+            'attached_documents.*.filename' => ['required', 'string', 'max:150'],
+            'attached_documents.*.title' => ['nullable', 'string', 'max:200'],
+            'attached_documents.*.cover_url' => ['nullable', 'string', 'max:500'],
+            'attached_documents.*.content' => ['required', 'string', 'max:20000'],
             'history' => ['nullable', 'array', 'max:12'],
             'history.*.role' => ['required_with:history', 'in:user,assistant'],
             'history.*.content' => ['required_with:history', 'string', 'max:12000'],
@@ -137,13 +150,24 @@ class AssistantController extends Controller
 
         try {
             $messageText = (string) $validated['message'];
-            $attachedMediaUrl = $validated['attached_media_url'] ?? null;
+            $attachedDocuments = array_values(array_filter([
+                ...(is_array($validated['attached_document'] ?? null) ? [$validated['attached_document']] : []),
+                ...(is_array($validated['attached_documents'] ?? null) ? $validated['attached_documents'] : []),
+            ]));
+            $attachedMediaUrls = array_values(array_unique(array_filter([
+                ...(isset($validated['attached_media_url']) ? [(string) $validated['attached_media_url']] : []),
+                ...(is_array($validated['attached_media_urls'] ?? null) ? array_map('strval', $validated['attached_media_urls']) : []),
+            ])));
+            $primaryMediaUrl = $attachedMediaUrls[0] ?? ($attachedDocuments[0]['cover_url'] ?? null);
 
             $result = $this->orchestrator->handleChat(
                 user: $user,
                 message: $messageText,
                 history: $validated['history'] ?? [],
-                attachedMediaUrl: $attachedMediaUrl,
+                attachedMediaUrl: $primaryMediaUrl,
+                attachedDocument: $attachedDocuments[0] ?? null,
+                attachedMediaUrls: $attachedMediaUrls,
+                attachedDocuments: $attachedDocuments,
             );
 
             $now = now();
@@ -163,12 +187,20 @@ class AssistantController extends Controller
                 ->values()
                 ->all();
 
+            $docNames = array_values(array_filter(array_map(
+                fn (array $doc) => trim((string) ($doc['filename'] ?? '')),
+                $attachedDocuments,
+            )));
+            $savedUserContent = count($docNames) > 0
+                ? '[Lampiran dokumen: '.implode(', ', $docNames)."]\n{$messageText}"
+                : $messageText;
+
             AiChatMessage::query()->create([
                 'user_id' => $user->id,
                 'thread_id' => $thread->id,
                 'role' => 'user',
-                'content' => $messageText,
-                'attached_media_url' => $attachedMediaUrl,
+                'content' => $savedUserContent,
+                'attached_media_url' => $primaryMediaUrl,
             ]);
 
             AiChatMessage::query()->create([
@@ -193,6 +225,82 @@ class AssistantController extends Controller
                 'message' => $exception->getMessage(),
             ], 422);
         }
+    }
+
+    public function extractDocument(Request $request, DocxImportService $docxService): JsonResponse
+    {
+        $request->validate([
+            'document' => ['required', 'file', 'max:10240'],
+        ], [
+            'document.required' => 'Pilih file dokumen terlebih dahulu.',
+            'document.max' => 'Ukuran file dokumen maksimal 10 MB.',
+        ]);
+
+        $file = $request->file('document');
+        $ext = strtolower($file->getClientOriginalExtension());
+        if (! in_array($ext, ['docx', 'txt', 'md'], true)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Format dokumen yang didukung saat ini hanya .docx, .txt, atau .md.',
+            ], 422);
+        }
+
+        $user = $request->user();
+        $canPersistMedia = $user->hasRole('superadmin')
+            || $user->can(AdminPermissions::MANAGE_POSTS)
+            || $user->can(AdminPermissions::MANAGE_PAGES);
+
+        if ($ext === 'docx') {
+            try {
+                $parsed = $docxService->parseUploadedDocx($file);
+                $coverUrl = $canPersistMedia ? $parsed['cover_url'] : null;
+                $content = $parsed['body_html'];
+
+                if (! $canPersistMedia && count($parsed['stored_paths']) > 0) {
+                    $docxService->cleanupStoredPaths($parsed['stored_paths']);
+                    $content = trim(strip_tags(str_replace(['</p>', '</h2>', '</h3>', '</li>'], "\n", $content)));
+                }
+
+                return response()->json([
+                    'ok' => true,
+                    'filename' => Str::limit($file->getClientOriginalName(), 150, ''),
+                    'title' => $parsed['title'],
+                    'cover_url' => $coverUrl,
+                    'extracted_images_count' => $canPersistMedia ? count($parsed['extracted_images']) : 0,
+                    'content' => mb_substr($content, 0, 18000),
+                ]);
+            } catch (RuntimeException $exception) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => $exception->getMessage(),
+                ], 422);
+            }
+        }
+
+        $raw = (string) file_get_contents((string) $file->getRealPath());
+        $utf8 = mb_convert_encoding($raw, 'UTF-8', 'UTF-8,ISO-8859-1,Windows-1252');
+        $cleanText = trim(str_replace(["\r\n", "\r", "\0"], ["\n", "\n", ''], $utf8));
+
+        if ($cleanText === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'File teks/markdown kosong atau tidak terbaca.',
+            ], 422);
+        }
+
+        $detectedTitle = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+        if (preg_match('/^#\s+(.+)$/m', $cleanText, $matches) === 1) {
+            $detectedTitle = trim($matches[1]);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'filename' => Str::limit($file->getClientOriginalName(), 150, ''),
+            'title' => Str::limit($detectedTitle, 150, ''),
+            'cover_url' => null,
+            'extracted_images_count' => 0,
+            'content' => mb_substr($cleanText, 0, 18000),
+        ]);
     }
 
     public function apply(Request $request): JsonResponse

@@ -5,13 +5,16 @@ import { adminFetchJson } from '@/lib/adminFetch';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
     AlertTriangle,
+    ArrowLeft,
     ArrowUp,
     CheckCircle2,
     ExternalLink,
-    History,
+    FileText,
     ImagePlus,
     LoaderCircle,
+    Menu,
     MessageSquare,
+    Paperclip,
     Plug,
     Plus,
     ShieldCheck,
@@ -19,7 +22,7 @@ import {
     Trash2,
     X,
 } from 'lucide-vue-next';
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 interface ProposalCard {
     id: string;
@@ -40,7 +43,16 @@ interface ChatMessage {
     role: 'user' | 'assistant';
     content: string;
     attachedMediaUrl?: string | null;
+    attachedMediaUrls?: string[];
     proposals?: ProposalCard[];
+}
+
+interface ExtractedDocument {
+    filename: string;
+    title: string;
+    cover_url: string | null;
+    extracted_images_count: number;
+    content: string;
 }
 
 interface ChatThreadSummary {
@@ -183,9 +195,7 @@ const threadList = ref<ChatThreadSummary[]>([...(props.threads ?? [])]);
 const currentThreadId = ref<number | null>(props.activeThreadId ?? null);
 const messages = ref<ChatMessage[]>(hydrateMessages(props.initialMessages));
 
-const activeThreadTitle = computed(
-    () => threadList.value.find((t) => t.id === currentThreadId.value)?.title ?? 'Obrolan Baru',
-);
+const activeThreadTitle = computed(() => threadList.value.find((t) => t.id === currentThreadId.value)?.title ?? 'Obrolan Baru');
 
 const historyOpen = ref(true);
 const mobileDrawerOpen = ref(false);
@@ -193,9 +203,58 @@ const inputMessage = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const sending = ref(false);
 const errorBanner = ref<string | null>(null);
-const attachedMediaUrl = ref<string | null>(null);
+const attachedMediaUrls = ref<string[]>([]);
 const uploadingMedia = ref(false);
+const attachedDocuments = ref<ExtractedDocument[]>([]);
+const uploadingDocument = ref(false);
+const attachMenuOpen = ref(false);
+const attachMenuContainerRef = ref<HTMLElement | null>(null);
+const mediaInputRef = ref<HTMLInputElement | null>(null);
+const documentInputRef = ref<HTMLInputElement | null>(null);
 const chatScrollRef = ref<HTMLElement | null>(null);
+const composerRef = ref<HTMLElement | null>(null);
+const composerHeight = ref(0);
+let composerResizeObserver: ResizeObserver | null = null;
+
+const canUploadImages = computed(() => hasPerm('manage_posts') || hasPerm('manage_pages'));
+const isUploadingAttachment = computed(() => uploadingMedia.value || uploadingDocument.value);
+
+const toggleAttachMenu = () => {
+    if (!props.aiReady || isUploadingAttachment.value) return;
+    attachMenuOpen.value = !attachMenuOpen.value;
+};
+
+const triggerMediaPicker = () => {
+    attachMenuOpen.value = false;
+    mediaInputRef.value?.click();
+};
+
+const triggerDocumentPicker = () => {
+    attachMenuOpen.value = false;
+    documentInputRef.value?.click();
+};
+
+const removeMediaAttachment = (index: number) => {
+    attachedMediaUrls.value.splice(index, 1);
+};
+
+const removeDocumentAttachment = (index: number) => {
+    attachedDocuments.value.splice(index, 1);
+};
+
+const handleDocumentPointerDown = (event: MouseEvent) => {
+    if (!attachMenuOpen.value) return;
+    const container = attachMenuContainerRef.value;
+    if (container && !container.contains(event.target as Node)) {
+        attachMenuOpen.value = false;
+    }
+};
+
+const handleDocumentKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && attachMenuOpen.value) {
+        attachMenuOpen.value = false;
+    }
+};
 
 watch(
     () => [props.threads, props.activeThreadId, props.initialMessages] as const,
@@ -212,6 +271,14 @@ const scrollToBottom = async () => {
     if (chatScrollRef.value) {
         chatScrollRef.value.scrollTop = chatScrollRef.value.scrollHeight;
     }
+};
+
+/**
+ * Composer melayang di atas daftar pesan, jadi tinggi aslinya dipakai sebagai
+ * padding bawah area scroll agar pesan terakhir tidak tertutup kolom input.
+ */
+const syncComposerHeight = () => {
+    composerHeight.value = composerRef.value?.offsetHeight ?? 0;
 };
 
 const autoResizeTextarea = () => {
@@ -236,12 +303,26 @@ const toggleHistoryPanel = () => {
     }
 };
 
+/**
+ * Navigasi kembali khusus mobile, karena bottom nav disembunyikan di halaman ini.
+ * Fallback ke dasbor admin bila halaman dibuka langsung (tanpa riwayat).
+ */
+const goBack = () => {
+    if (window.history.length > 1) {
+        window.history.back();
+        return;
+    }
+
+    router.visit(route('admin.dashboard', undefined, false));
+};
+
 const startNewChat = () => {
     if (sending.value) return;
     mobileDrawerOpen.value = false;
     currentThreadId.value = null;
     messages.value = [welcomeMessage];
-    attachedMediaUrl.value = null;
+    attachedMediaUrls.value = [];
+    attachedDocuments.value = [];
     errorBanner.value = null;
     router.get(route('admin.assistant.index', { new: 1 }, false), {}, { preserveState: false, replace: true });
 };
@@ -280,32 +361,48 @@ const deleteThread = async (threadId: number) => {
 
 const uploadAttachment = async (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
-    if (file.size > 8 * 1024 * 1024) {
-        errorBanner.value = 'Ukuran gambar melebihi 8 MB. Silakan pilih file yang lebih kecil.';
+    const remainingSlots = Math.max(0, 10 - attachedMediaUrls.value.length);
+    if (remainingSlots === 0) {
+        errorBanner.value = 'Maksimal 10 gambar dapat dilampirkan dalam satu pesan.';
         return;
     }
 
+    const selectedFiles = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+        errorBanner.value = 'Sebagian gambar dilewati karena batas maksimal adalah 10 gambar per pesan.';
+    } else {
+        errorBanner.value = null;
+    }
+
     uploadingMedia.value = true;
-    errorBanner.value = null;
 
     try {
-        const body = new FormData();
-        body.append('image', file);
+        for (const file of selectedFiles) {
+            if (file.size > 8 * 1024 * 1024) {
+                errorBanner.value = `Ukuran gambar "${file.name}" melebihi 8 MB.`;
+                continue;
+            }
 
-        const res = await adminFetchJson<{ url?: string; message?: string }>(route('admin.media.upload', undefined, false), {
-            formData: body,
-        });
+            const body = new FormData();
+            body.append('image', file);
 
-        const payload = res.data;
-        if (!res.ok || !payload?.url) {
-            throw new Error(payload?.message ?? 'Gagal mengunggah gambar.');
+            const res = await adminFetchJson<{ url?: string; message?: string }>(route('admin.media.upload', undefined, false), {
+                formData: body,
+            });
+
+            const payload = res.data;
+            if (!res.ok || !payload?.url) {
+                throw new Error(payload?.message ?? `Gagal mengunggah gambar "${file.name}".`);
+            }
+
+            if (!attachedMediaUrls.value.includes(payload.url)) {
+                attachedMediaUrls.value.push(payload.url);
+            }
         }
-
-        attachedMediaUrl.value = payload.url;
     } catch (err) {
         errorBanner.value = err instanceof Error ? err.message : 'Gagal mengunggah gambar.';
     } finally {
@@ -313,12 +410,85 @@ const uploadAttachment = async (event: Event) => {
     }
 };
 
+const uploadDocumentAttachment = async (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length === 0) return;
+
+    const remainingSlots = Math.max(0, 5 - attachedDocuments.value.length);
+    if (remainingSlots === 0) {
+        errorBanner.value = 'Maksimal 5 dokumen dapat dilampirkan dalam satu pesan.';
+        return;
+    }
+
+    const selectedFiles = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+        errorBanner.value = 'Sebagian dokumen dilewati karena batas maksimal adalah 5 dokumen per pesan.';
+    } else {
+        errorBanner.value = null;
+    }
+
+    uploadingDocument.value = true;
+
+    try {
+        for (const file of selectedFiles) {
+            if (file.size > 10 * 1024 * 1024) {
+                errorBanner.value = `Ukuran dokumen "${file.name}" melebihi 10 MB.`;
+                continue;
+            }
+
+            const body = new FormData();
+            body.append('document', file);
+
+            const res = await adminFetchJson<{
+                ok?: boolean;
+                message?: string;
+                filename?: string;
+                title?: string;
+                cover_url?: string | null;
+                extracted_images_count?: number;
+                content?: string;
+            }>(route('admin.assistant.document.extract', undefined, false), {
+                formData: body,
+            });
+
+            const payload = res.data;
+            if (!res.ok || !payload?.ok || !payload.content) {
+                throw new Error(payload?.message ?? `Gagal membaca dokumen "${file.name}".`);
+            }
+
+            attachedDocuments.value.push({
+                filename: payload.filename ?? file.name,
+                title: payload.title ?? '',
+                cover_url: payload.cover_url ?? null,
+                extracted_images_count: payload.extracted_images_count ?? 0,
+                content: payload.content,
+            });
+        }
+    } catch (err) {
+        errorBanner.value = err instanceof Error ? err.message : 'Gagal membaca dokumen.';
+    } finally {
+        uploadingDocument.value = false;
+    }
+};
+
 const sendMessage = async () => {
-    const text = inputMessage.value.trim();
+    const rawText = inputMessage.value.trim();
+    const docsForTurn = [...attachedDocuments.value];
+    const mediaForTurnList = [...attachedMediaUrls.value];
+    const text =
+        rawText ||
+        (docsForTurn.length > 0
+            ? 'Tolong baca, rapikan, dan proses dokumen terlampir ini.'
+            : mediaForTurnList.length > 0
+              ? 'Tolong gunakan atau proses gambar terlampir ini.'
+              : '');
     if (!text || sending.value || !props.aiReady) return;
 
     errorBanner.value = null;
-    const mediaForTurn = attachedMediaUrl.value;
+    const primaryMediaForTurn = mediaForTurnList[0] ?? docsForTurn[0]?.cover_url ?? null;
+    const bubbleMediaUrls = mediaForTurnList.length > 0 ? mediaForTurnList : primaryMediaForTurn ? [primaryMediaForTurn] : [];
 
     const history = messages.value
         .filter((m) => m.id !== 'welcome')
@@ -335,15 +505,18 @@ const sendMessage = async () => {
             };
         });
 
+    const docLabel = docsForTurn.map((d) => d.filename).join(', ');
     messages.value.push({
         id: `u-${Date.now()}`,
         role: 'user',
-        content: text,
-        attachedMediaUrl: mediaForTurn,
+        content: docsForTurn.length > 0 ? `[Lampiran dokumen: ${docLabel}]\n${text}` : text,
+        attachedMediaUrl: primaryMediaForTurn,
+        attachedMediaUrls: bubbleMediaUrls,
     });
 
     inputMessage.value = '';
-    attachedMediaUrl.value = null;
+    attachedMediaUrls.value = [];
+    attachedDocuments.value = [];
     await nextTick();
     autoResizeTextarea();
     sending.value = true;
@@ -360,7 +533,14 @@ const sendMessage = async () => {
             json: {
                 thread_id: currentThreadId.value,
                 message: text,
-                attached_media_url: mediaForTurn,
+                attached_media_url: primaryMediaForTurn,
+                attached_media_urls: mediaForTurnList,
+                attached_documents: docsForTurn.map((doc) => ({
+                    filename: doc.filename,
+                    title: doc.title,
+                    cover_url: doc.cover_url,
+                    content: doc.content,
+                })),
                 history,
             },
         });
@@ -446,20 +626,42 @@ onMounted(() => {
     if (messages.value.length > 1) {
         scrollToBottom();
     }
+    document.addEventListener('pointerdown', handleDocumentPointerDown);
+    document.addEventListener('keydown', handleDocumentKeydown);
+
+    syncComposerHeight();
+    if (composerRef.value && typeof ResizeObserver !== 'undefined') {
+        composerResizeObserver = new ResizeObserver(() => syncComposerHeight());
+        composerResizeObserver.observe(composerRef.value);
+    }
+    window.addEventListener('resize', syncComposerHeight);
+});
+
+onBeforeUnmount(() => {
+    document.removeEventListener('pointerdown', handleDocumentPointerDown);
+    document.removeEventListener('keydown', handleDocumentKeydown);
+
+    composerResizeObserver?.disconnect();
+    composerResizeObserver = null;
+    window.removeEventListener('resize', syncComposerHeight);
 });
 </script>
 
 <template>
     <Head title="Asisten Konten AI" />
 
-    <AppLayout :breadcrumbs="[{ title: 'Dasbor', href: '/admin' }, { title: 'Asisten Konten AI', href: '/admin/asisten' }]">
-        <div class="relative flex h-[calc(100dvh-8.1rem-env(safe-area-inset-bottom))] w-full overflow-hidden bg-background text-foreground md:h-[calc(100dvh-4.1rem)]">
+    <AppLayout
+        :hide-mobile-nav="true"
+        :breadcrumbs="[
+            { title: 'Dasbor', href: '/admin' },
+            { title: 'Asisten Konten AI', href: '/admin/asisten' },
+        ]"
+    >
+        <div
+            class="relative flex h-[calc(100dvh-4.1rem-env(safe-area-inset-bottom))] w-full overflow-hidden bg-background text-foreground md:h-[calc(100dvh-4.1rem)]"
+        >
             <!-- Mobile History Drawer Backdrop -->
-            <div
-                v-if="mobileDrawerOpen"
-                class="fixed inset-0 z-40 bg-black/50 md:hidden"
-                @click="mobileDrawerOpen = false"
-            />
+            <div v-if="mobileDrawerOpen" class="fixed inset-0 z-40 bg-black/50 md:hidden" @click="mobileDrawerOpen = false" />
 
             <!-- Slim Collapsible Conversation History Panel (solid surface, neutral high-contrast in light & dark mode) -->
             <aside
@@ -530,18 +732,28 @@ onMounted(() => {
             </aside>
 
             <!-- Main Chat Area -->
-            <div class="flex min-w-0 flex-1 flex-col">
+            <div class="relative flex min-w-0 flex-1 flex-col">
                 <!-- Minimalist Sub-Header (no redundant page title/profile) -->
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-card/60 px-3 py-2.5 md:px-5">
                     <div class="flex min-w-0 items-center gap-2">
                         <button
                             type="button"
-                            @click="toggleHistoryPanel"
-                            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-                            title="Tampilkan / Sembunyikan Riwayat"
+                            @click="goBack"
+                            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground md:hidden"
+                            title="Kembali ke halaman sebelumnya"
+                            aria-label="Kembali ke halaman sebelumnya"
                         >
-                            <History class="h-3.5 w-3.5" />
-                            <span class="hidden sm:inline">Riwayat</span>
+                            <ArrowLeft class="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            @click="toggleHistoryPanel"
+                            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                            title="Buka / tutup riwayat obrolan"
+                            aria-label="Buka atau tutup riwayat obrolan"
+                            aria-haspopup="dialog"
+                        >
+                            <Menu class="h-4 w-4" />
                         </button>
                         <span class="truncate text-xs font-medium text-muted-foreground">
                             {{ activeThreadTitle }}
@@ -600,20 +812,17 @@ onMounted(() => {
                     </Link>
                 </div>
 
-                <!-- Scrollable Messages List -->
-                <div ref="chatScrollRef" class="flex-1 overflow-y-auto px-3 py-5 md:px-6">
+                <!-- Scrollable Messages List (pesan mengalir di belakang komposer melayang) -->
+                <div ref="chatScrollRef" class="flex-1 overflow-y-auto px-3 pt-5 md:px-6" :style="{ paddingBottom: `${composerHeight + 24}px` }">
                     <div class="mx-auto flex w-full max-w-3xl flex-col gap-5">
                         <!-- Access Modules & Quick Prompts -->
-                        <div v-if="messages.length <= 1 && aiReady" class="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-xs">
+                        <div v-if="messages.length <= 1 && aiReady" class="shadow-xs space-y-3 rounded-2xl border border-border bg-card p-4">
                             <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                                 <span class="font-semibold text-foreground">Hak Akses Anda:</span>
                                 <span v-for="mod in allowedModules" :key="mod" class="rounded-md border border-border bg-background px-2 py-0.5">
                                     {{ mod }}
                                 </span>
-                                <span
-                                    v-if="allowedModules.length === 0"
-                                    class="rounded-md border border-border bg-background px-2 py-0.5"
-                                >
+                                <span v-if="allowedModules.length === 0" class="rounded-md border border-border bg-background px-2 py-0.5">
                                     Mode Konsultasi &amp; Draf Teks (Asisten AI saja)
                                 </span>
                             </div>
@@ -651,22 +860,30 @@ onMounted(() => {
 
                                 <!-- Message Bubble -->
                                 <div
-                                    class="rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap"
+                                    class="whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed"
                                     :class="
                                         msg.role === 'user'
-                                            ? 'rounded-tr-sm bg-primary text-primary-foreground shadow-xs'
-                                            : 'rounded-tl-sm border border-border bg-card text-card-foreground shadow-xs'
+                                            ? 'shadow-xs rounded-tr-sm bg-primary text-primary-foreground'
+                                            : 'shadow-xs rounded-tl-sm border border-border bg-card text-card-foreground'
                                     "
                                 >
-                                    <div v-if="msg.attachedMediaUrl" class="mb-2 overflow-hidden rounded-lg border border-border/50 bg-background p-1">
-                                        <img :src="msg.attachedMediaUrl" alt="Lampiran gambar" class="max-h-40 w-auto rounded object-cover" />
+                                    <div
+                                        v-if="(msg.attachedMediaUrls && msg.attachedMediaUrls.length > 0) || msg.attachedMediaUrl"
+                                        class="mb-2 flex items-center gap-2 overflow-x-auto pb-1"
+                                    >
+                                        <div
+                                            v-for="(mediaUrl, mIdx) in msg.attachedMediaUrls && msg.attachedMediaUrls.length > 0
+                                                ? msg.attachedMediaUrls
+                                                : [msg.attachedMediaUrl!]"
+                                            :key="`${msg.id}-m-${mIdx}`"
+                                            class="h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-border/50 bg-background p-0.5"
+                                        >
+                                            <img :src="mediaUrl" alt="Lampiran gambar" class="h-full w-full rounded object-cover" />
+                                        </div>
                                     </div>
                                     <template v-for="(token, idx) in parseInlineTokens(msg.content)" :key="idx">
                                         <strong v-if="token.type === 'bold'" class="font-semibold">{{ token.text }}</strong>
-                                        <code
-                                            v-else-if="token.type === 'code'"
-                                            class="rounded bg-muted px-1 py-0.5 font-mono text-[12px]"
-                                        >
+                                        <code v-else-if="token.type === 'code'" class="rounded bg-muted px-1 py-0.5 font-mono text-[12px]">
                                             {{ token.text }}
                                         </code>
                                         <template v-else>{{ token.text }}</template>
@@ -682,7 +899,9 @@ onMounted(() => {
                             >
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div>
-                                        <span class="rounded bg-secondary px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-secondary-foreground dark:bg-zinc-800 dark:text-zinc-200">
+                                        <span
+                                            class="rounded bg-secondary px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-secondary-foreground dark:bg-zinc-800 dark:text-zinc-200"
+                                        >
                                             {{ proposal.module }}
                                         </span>
                                         <h3 class="mt-1 text-sm font-bold text-foreground">{{ proposal.action_label }}</h3>
@@ -734,7 +953,13 @@ onMounted(() => {
                                 </div>
 
                                 <div v-if="proposal.status === 'pending'" class="flex flex-wrap items-center justify-end gap-2 pt-1">
-                                    <Button type="button" variant="outline" size="sm" :disabled="proposal.applying" @click="discardProposal(proposal)">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        :disabled="proposal.applying"
+                                        @click="discardProposal(proposal)"
+                                    >
                                         Batalkan
                                     </Button>
                                     <Button
@@ -768,10 +993,12 @@ onMounted(() => {
 
                         <!-- 3-Dot Typing Indicator while AI processes -->
                         <div v-if="sending" class="flex items-start gap-3">
-                            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-600/25 bg-emerald-600/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300">
+                            <div
+                                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-600/25 bg-emerald-600/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300"
+                            >
                                 <Sparkles class="h-4 w-4" />
                             </div>
-                            <div class="flex items-center gap-1.5 rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3.5 shadow-xs">
+                            <div class="shadow-xs flex items-center gap-1.5 rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3.5">
                                 <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.3s]" />
                                 <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.15s]" />
                                 <span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/70" />
@@ -780,55 +1007,179 @@ onMounted(() => {
                     </div>
                 </div>
 
-                <!-- Bottom Input Composer -->
-                <div class="border-t border-border/80 bg-card/60 px-3 py-3 md:px-6">
-                    <div class="mx-auto w-full max-w-3xl space-y-2">
-                        <div v-if="errorBanner" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
+                <!-- Floating Input Composer (melayang di atas daftar pesan) -->
+                <div
+                    ref="composerRef"
+                    class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-background via-background/90 to-transparent px-3 pb-3 pt-10 md:px-6 md:pb-5"
+                >
+                    <div class="pointer-events-auto mx-auto w-full max-w-3xl space-y-2">
+                        <div
+                            v-if="errorBanner"
+                            class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive"
+                        >
                             {{ errorBanner }}
                         </div>
 
-                        <form @submit.prevent="sendMessage" class="rounded-2xl border border-border bg-background p-2.5 shadow-xs focus-within:ring-2 focus-within:ring-ring/30">
-                            <div v-if="attachedMediaUrl" class="mb-2 flex items-center gap-3 rounded-xl border border-border bg-muted/40 p-2">
-                                <img :src="attachedMediaUrl" alt="Lampiran siap dikirim" class="h-11 w-11 rounded object-cover" />
-                                <span class="flex-1 truncate text-xs text-muted-foreground">Gambar terunggah: {{ attachedMediaUrl }}</span>
-                                <button type="button" @click="attachedMediaUrl = null" class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Hapus lampiran">
-                                    <X class="h-4 w-4" />
-                                </button>
+                        <form
+                            @submit.prevent="sendMessage"
+                            class="rounded-[26px] border border-border/80 bg-card/95 p-2 shadow-lg shadow-black/5 backdrop-blur transition focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-ring/25 supports-[backdrop-filter]:bg-card/80 dark:shadow-black/40"
+                        >
+                            <div
+                                v-if="attachedMediaUrls.length > 0 || attachedDocuments.length > 0"
+                                class="mb-2 flex items-center gap-2 overflow-x-auto pb-1.5"
+                            >
+                                <div
+                                    v-for="(url, index) in attachedMediaUrls"
+                                    :key="`media-${index}-${url}`"
+                                    class="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-border bg-muted/40"
+                                >
+                                    <img :src="url" alt="Lampiran foto siap dikirim" class="h-full w-full object-cover" />
+                                    <button
+                                        type="button"
+                                        @click="removeMediaAttachment(index)"
+                                        class="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-black"
+                                        aria-label="Hapus lampiran foto"
+                                    >
+                                        <X class="h-3 w-3" />
+                                    </button>
+                                </div>
+
+                                <div
+                                    v-for="(doc, index) in attachedDocuments"
+                                    :key="`doc-${index}-${doc.filename}`"
+                                    :title="doc.filename"
+                                    class="relative flex h-20 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-border bg-muted/40 p-1.5 text-center"
+                                >
+                                    <button
+                                        type="button"
+                                        @click="removeDocumentAttachment(index)"
+                                        class="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-background/95 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                        aria-label="Hapus lampiran dokumen"
+                                    >
+                                        <X class="h-3 w-3" />
+                                    </button>
+                                    <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary dark:text-[#F59A9D]">
+                                        <FileText class="h-4 w-4" />
+                                    </span>
+                                    <span class="line-clamp-2 w-full break-all text-[10px] font-medium leading-tight text-foreground">
+                                        {{ doc.filename }}
+                                    </span>
+                                </div>
                             </div>
 
-                            <textarea
-                                ref="textareaRef"
-                                v-model="inputMessage"
-                                rows="1"
-                                :disabled="!aiReady || sending"
-                                @input="autoResizeTextarea"
-                                @keydown="onComposerKeydown"
-                                placeholder="Tulis instruksi untuk Asisten Konten AI (Enter kirim, Shift+Enter baris baru)..."
-                                class="max-h-40 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
-                            />
+                            <div class="flex items-end gap-2">
+                                <div ref="attachMenuContainerRef" class="relative shrink-0">
+                                    <Transition
+                                        enter-active-class="transition duration-150 ease-out"
+                                        enter-from-class="translate-y-2 scale-95 opacity-0"
+                                        enter-to-class="translate-y-0 scale-100 opacity-100"
+                                        leave-active-class="transition duration-100 ease-in"
+                                        leave-from-class="translate-y-0 scale-100 opacity-100"
+                                        leave-to-class="translate-y-2 scale-95 opacity-0"
+                                    >
+                                        <div
+                                            v-if="attachMenuOpen"
+                                            role="menu"
+                                            aria-label="Pilih jenis lampiran"
+                                            class="absolute bottom-full left-0 z-30 mb-3 w-60 rounded-2xl border border-border bg-card p-1.5 shadow-xl dark:bg-zinc-900"
+                                        >
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                @click="triggerDocumentPicker"
+                                                class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-muted"
+                                            >
+                                                <span
+                                                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-400"
+                                                >
+                                                    <FileText class="h-4 w-4" />
+                                                </span>
+                                                <span class="min-w-0">
+                                                    <span class="block text-xs font-semibold text-foreground">Dokumen</span>
+                                                    <span class="block truncate text-[11px] text-muted-foreground"
+                                                        >.docx, .txt, .md (maks. 10 MB)</span
+                                                    >
+                                                </span>
+                                            </button>
 
-                            <div class="mt-1.5 flex items-center justify-between gap-2 pt-1">
-                                <label
-                                    v-if="hasPerm('manage_posts') || hasPerm('manage_pages')"
-                                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
-                                >
-                                    <LoaderCircle v-if="uploadingMedia" class="h-3.5 w-3.5 animate-spin" />
-                                    <ImagePlus v-else class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                                    <span>{{ uploadingMedia ? 'Mengunggah...' : 'Lampirkan Foto' }}</span>
+                                            <button
+                                                v-if="canUploadImages"
+                                                type="button"
+                                                role="menuitem"
+                                                @click="triggerMediaPicker"
+                                                class="mt-0.5 flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-muted"
+                                            >
+                                                <span
+                                                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400"
+                                                >
+                                                    <ImagePlus class="h-4 w-4" />
+                                                </span>
+                                                <span class="min-w-0">
+                                                    <span class="block text-xs font-semibold text-foreground">Foto / Gambar</span>
+                                                    <span class="block truncate text-[11px] text-muted-foreground">JPG, PNG, WebP (maks. 8 MB)</span>
+                                                </span>
+                                            </button>
+                                        </div>
+                                    </Transition>
+
+                                    <button
+                                        type="button"
+                                        @click="toggleAttachMenu"
+                                        :disabled="!aiReady || isUploadingAttachment"
+                                        :aria-expanded="attachMenuOpen"
+                                        aria-haspopup="menu"
+                                        aria-label="Lampirkan dokumen atau foto"
+                                        title="Lampirkan dokumen atau foto"
+                                        class="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                                        :class="attachMenuOpen ? 'border-primary/40 bg-muted text-foreground' : ''"
+                                    >
+                                        <LoaderCircle v-if="isUploadingAttachment" class="h-4 w-4 animate-spin text-primary" />
+                                        <Paperclip
+                                            v-else
+                                            class="h-4 w-4 transition-transform duration-150"
+                                            :class="attachMenuOpen ? 'rotate-45 text-primary dark:text-[#F59A9D]' : ''"
+                                        />
+                                    </button>
+
                                     <input
+                                        ref="mediaInputRef"
                                         type="file"
+                                        multiple
                                         accept="image/jpeg,image/png,image/webp"
                                         class="hidden"
                                         :disabled="uploadingMedia || !aiReady"
                                         @change="uploadAttachment"
                                     />
-                                </label>
-                                <span v-else />
+                                    <input
+                                        ref="documentInputRef"
+                                        type="file"
+                                        multiple
+                                        accept=".docx,.txt,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                                        class="hidden"
+                                        :disabled="uploadingDocument || !aiReady"
+                                        @change="uploadDocumentAttachment"
+                                    />
+                                </div>
+
+                                <textarea
+                                    ref="textareaRef"
+                                    v-model="inputMessage"
+                                    rows="1"
+                                    :disabled="!aiReady || sending"
+                                    @input="autoResizeTextarea"
+                                    @keydown="onComposerKeydown"
+                                    placeholder="Tulis instruksi untuk Asisten Konten AI..."
+                                    class="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+                                />
 
                                 <button
                                     type="submit"
-                                    :disabled="!aiReady || sending || !inputMessage.trim()"
-                                    class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                                    :disabled="
+                                        !aiReady ||
+                                        sending ||
+                                        (!inputMessage.trim() && attachedDocuments.length === 0 && attachedMediaUrls.length === 0)
+                                    "
+                                    class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                                     title="Kirim instruksi"
                                     aria-label="Kirim instruksi"
                                 >
@@ -836,6 +1187,10 @@ onMounted(() => {
                                 </button>
                             </div>
                         </form>
+
+                        <p class="text-center text-[10px] leading-4 text-muted-foreground/80">
+                            Asisten AI dapat membuat kesalahan. Periksa kartu pratinjau sebelum menerapkan perubahan.
+                        </p>
                     </div>
                 </div>
             </div>

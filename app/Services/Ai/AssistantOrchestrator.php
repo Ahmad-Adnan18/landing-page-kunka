@@ -28,10 +28,20 @@ class AssistantOrchestrator
      * Process an admin chat turn, running read tools and returning text + safe confirmation cards.
      *
      * @param  list<array{role: string, content: string}>  $history
+     * @param  array<string, mixed>|null  $attachedDocument
+     * @param  list<string>  $attachedMediaUrls
+     * @param  list<array<string, mixed>>  $attachedDocuments
      * @return array{reply: string, proposals: list<array<string, mixed>>}
      */
-    public function handleChat(User $user, string $message, array $history = [], ?string $attachedMediaUrl = null): array
-    {
+    public function handleChat(
+        User $user,
+        string $message,
+        array $history = [],
+        ?string $attachedMediaUrl = null,
+        ?array $attachedDocument = null,
+        array $attachedMediaUrls = [],
+        array $attachedDocuments = [],
+    ): array {
         $setting = AiSetting::current();
         if (! $setting->is_enabled) {
             throw new RuntimeException('Asisten Konten AI belum diaktifkan oleh Superadmin di menu Pengaturan Situs.');
@@ -47,8 +57,14 @@ class AssistantOrchestrator
         }
 
         $toolDeclarations = $this->tools->declarationsFor($user);
+        $mediaUrls = count($attachedMediaUrls) > 0
+            ? array_values(array_unique(array_filter($attachedMediaUrls)))
+            : ($attachedMediaUrl ? [$attachedMediaUrl] : []);
+        $documents = count($attachedDocuments) > 0
+            ? $attachedDocuments
+            : ($attachedDocument ? [$attachedDocument] : []);
 
-        $messages = $this->buildMessages($user, $message, $history, $attachedMediaUrl, count($toolDeclarations) > 0);
+        $messages = $this->buildMessages($user, $message, $history, $mediaUrls, count($toolDeclarations) > 0, $documents);
         $proposals = [];
         $finalReply = '';
 
@@ -181,10 +197,18 @@ class AssistantOrchestrator
 
     /**
      * @param  list<array{role: string, content: string}>  $history
+     * @param  list<string>  $attachedMediaUrls
+     * @param  list<array<string, mixed>>  $attachedDocuments
      * @return list<array<string, mixed>>
      */
-    private function buildMessages(User $user, string $message, array $history, ?string $attachedMediaUrl, bool $hasContentTools = true): array
-    {
+    private function buildMessages(
+        User $user,
+        string $message,
+        array $history,
+        array $attachedMediaUrls,
+        bool $hasContentTools = true,
+        array $attachedDocuments = [],
+    ): array {
         $site = $this->publicSite->siteInfo();
         $roleLabel = $user->hasRole('superadmin') ? 'Superadmin' : 'Editor';
 
@@ -192,7 +216,7 @@ class AssistantOrchestrator
             ? [
                 'Aturan ketat:',
                 '1. Selalu baca data terbaru memakai tool baca (get_hero_and_portal, list_posts, list_videos, list_programs_and_schedules, list_psb_and_faqs, list_media) sebelum mengusulkan edit agar ID dan isi saat ini akurat.',
-                '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar sampul berita, pakai HANYA URL dari list_media atau URL [Lampiran gambar ...] dari pengguna.',
+                '2. Jangan pernah mengarang URL gambar, slug, atau ID data. Untuk gambar sampul berita, pakai HANYA URL dari list_media, [Lampiran gambar ...], atau hasil ekstraksi [Lampiran dokumen ...] dari pengguna.',
                 '3. WAJIB memanggil tool propose_* (propose_create_post_draft, propose_update_post_draft, propose_upsert_video, propose_upsert_program, propose_upsert_schedule, propose_upsert_faq, propose_update_hero_text, propose_update_portal_slides, propose_update_profile_text) setiap kali admin meminta membuat atau mengubah konten agar muncul KARTU PRATINJAU di UI. Jangan hanya menulis teks contoh di chat tanpa memanggil tool propose_*.',
                 '4. Semua tool propose_* hanya membuat USULAN PRATINJAU (belum tersimpan). Jelaskan ringkas apa yang disiapkan lalu arahkan pengguna meninjau kartu pratinjau dan menekan tombol Terapkan Perubahan.',
                 '5. Untuk berita baru, selalu berstatus Draf (draft) supaya admin meninjau dulu sebelum menekan Terbitkan di menu Berita.',
@@ -223,8 +247,35 @@ class AssistantOrchestrator
         }
 
         $userContent = trim($message);
-        if ($attachedMediaUrl) {
-            $userContent .= "\n\n[Lampiran gambar yang baru diunggah admin: {$attachedMediaUrl}]";
+        $mediaCount = count($attachedMediaUrls);
+        foreach ($attachedMediaUrls as $idx => $mediaUrl) {
+            $prefix = $mediaCount > 1 ? 'Lampiran gambar '.($idx + 1) : 'Lampiran gambar';
+            $userContent .= "\n\n[{$prefix} yang baru diunggah admin: {$mediaUrl}]";
+        }
+
+        $validDocs = array_values(array_filter(
+            $attachedDocuments,
+            fn ($doc) => is_array($doc) && ! empty($doc['content']),
+        ));
+        $docCount = count($validDocs);
+        if ($docCount > 0) {
+            $perDocLimit = max(4000, intdiv(24000, $docCount));
+            foreach ($validDocs as $idx => $doc) {
+                $docName = (string) ($doc['filename'] ?? 'dokumen');
+                $docTitle = trim((string) ($doc['title'] ?? ''));
+                $docCover = trim((string) ($doc['cover_url'] ?? ''));
+                $docContent = mb_substr((string) $doc['content'], 0, $perDocLimit);
+                $prefix = $docCount > 1 ? 'Lampiran dokumen '.($idx + 1) : 'Lampiran dokumen';
+
+                $userContent .= "\n\n[{$prefix} dari admin: {$docName}]";
+                if ($docTitle !== '') {
+                    $userContent .= "\nJudul terdeteksi: {$docTitle}";
+                }
+                if ($docCover !== '') {
+                    $userContent .= "\nFoto sampul hasil ekstraksi dokumen: {$docCover}";
+                }
+                $userContent .= "\nIsi dokumen:\n{$docContent}";
+            }
         }
 
         $messages[] = ['role' => 'user', 'content' => $userContent];

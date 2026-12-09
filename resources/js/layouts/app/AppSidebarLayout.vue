@@ -12,10 +12,12 @@ import { computed, onMounted } from 'vue';
 
 interface Props {
     breadcrumbs?: BreadcrumbItemType[];
+    hideMobileNav?: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
     breadcrumbs: () => [],
+    hideMobileNav: false,
 });
 
 useAppearance();
@@ -26,12 +28,18 @@ onMounted(() => {
 
 const page = usePage();
 const flash = computed(() => (page.props.flash as { success?: string; error?: string; warning?: string } | undefined) ?? {});
+
+/**
+ * Bottom nav mobile bisa disembunyikan per halaman (mis. Asisten AI) agar area
+ * konten lebih lega; padding bawah ikut menyesuaikan supaya tidak menyisakan celah.
+ */
+const contentPaddingClass = computed(() => (props.hideMobileNav ? 'pb-0 md:pb-0' : 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0'));
 </script>
 
 <template>
     <AppShell variant="sidebar">
         <AppSidebar />
-        <AppContent variant="sidebar" class="pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+        <AppContent variant="sidebar" :class="contentPaddingClass">
             <AppSidebarHeader :breadcrumbs="breadcrumbs" />
             <div
                 v-if="flash.success"
@@ -53,6 +61,6 @@ const flash = computed(() => (page.props.flash as { success?: string; error?: st
             </div>
             <slot />
         </AppContent>
-        <AdminMobileBottomNav />
+        <AdminMobileBottomNav v-if="!hideMobileNav" />
     </AppShell>
 </template>

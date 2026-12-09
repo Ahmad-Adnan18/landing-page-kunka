@@ -52,6 +52,9 @@ Route::middleware(['auth', 'active', 'role:superadmin|editor'])
             Route::post('/asisten/chat', [AssistantController::class, 'chat'])
                 ->middleware('throttle:30,1')
                 ->name('assistant.chat');
+            Route::post('/asisten/dokumen', [AssistantController::class, 'extractDocument'])
+                ->middleware('throttle:20,1')
+                ->name('assistant.document.extract');
             Route::post('/asisten/apply', [AssistantController::class, 'apply'])->name('assistant.apply');
             Route::post('/asisten/discard', [AssistantController::class, 'discard'])->name('assistant.discard');
             Route::post('/asisten/reset', [AssistantController::class, 'reset'])->name('assistant.reset');
