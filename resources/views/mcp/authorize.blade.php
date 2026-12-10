@@ -20,7 +20,25 @@
     <title>Izinkan Akses MCP - {{ config('app.name', 'Pondok Pesantren Kun Karima') }}</title>
     <link rel="icon" type="image/png" href="/images/logo-kun-karima.png" />
 
-    @vite(['resources/css/app.css'])
+    @php
+        // Halaman consent OAuth wajib selalu bisa dirender. Jangan sampai 500 hanya
+        // karena aset Vite belum dibangun, sebab kegagalan di sini memutus alur login MCP.
+        $viteManifestPath = public_path('build/manifest.json');
+        $viteManifest = file_exists($viteManifestPath)
+            ? (json_decode((string) file_get_contents($viteManifestPath), true) ?: [])
+            : [];
+        $hasHotFile = file_exists(public_path('hot'));
+        $hasCssEntry = isset($viteManifest['resources/css/app.css']['file']);
+        $appCssFiles = (array) ($viteManifest['resources/js/app.ts']['css'] ?? []);
+    @endphp
+
+    @if ($hasHotFile || $hasCssEntry)
+        @vite(['resources/css/app.css'])
+    @elseif ($appCssFiles !== [])
+        @foreach ($appCssFiles as $appCssFile)
+            <link rel="stylesheet" href="{{ asset('build/'.$appCssFile) }}">
+        @endforeach
+    @endif
 </head>
 <body class="font-sans antialiased bg-background text-foreground">
 @php
